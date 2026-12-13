@@ -1,0 +1,11 @@
+node_modules/
+dist/
+src/generated/prisma/
+.env
+.env.*
+!.env.example
+*.sqlite
+*.sqlite-*
+/.venv/
+/graphify-out/
+/.mastra/

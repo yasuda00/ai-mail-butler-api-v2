@@ -1,2 +1,96 @@
 # ai-mail-butler-api-v2
-AI-powered Gmail assistant v2
+REST API for a Mastra agent using OpenRouter and Composio Gmail. No bundled UI.
+
+## Setup with Supabase
+
+Requires Node.js 24 or newer.
+
+```sh
+npm ci
+cp .env.example .env
+```
+
+Set `BETTER_AUTH_SECRET` to a high-entropy secret of at least 32 characters (for example, generate one with `openssl rand -base64 32`). Set `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` from a Google OAuth **Web application** client. Register `http://localhost:3000/api/auth/callback/google` as its authorized redirect URI. If you change the public origin, update both `BETTER_AUTH_URL` and the registered redirect URI. Use HTTPS in production.
+
+In Supabase, open **Connect → Session pooler** and use the PostgreSQL URI (port `5432`) to fill in `DATABASE_URL` in `.env`. Keep the query parameters from `.env.example`. Download the Supabase CA certificate from **Database Settings → SSL Configuration** and set both `sslcert` (Prisma CLI) and `sslrootcert` (Node driver) to its absolute path. URL-encode special characters in the password and certificate path. Keep the URL server-side and do not add `mail_butler` to Supabase's exposed API schemas.
+
+Confirm the URL points to the intended Supabase project and back up any existing data before deploying the migration. The initial migration creates the Better Auth tables; it does not copy existing SQLite data. If those tables already exist in the target schema, reconcile or baseline them before deploying.
+
+```sh
+npx prisma migrate deploy
+npm run dev
+```
+
+The API listens on port `3000` by default. Set `PORT` to override it.
+
+- `GET /healthz` returns `200` when the process can serve HTTP.
+- `GET /readyz` returns `200` once the API is accepting requests. It does not check Supabase or Google.
+
+## Google sign-in API
+
+Google OAuth still requires a browser. Use a same-origin client, or use `/api/auth/get-session` as the sign-in landing path for an API-only setup.
+
+| Endpoint | Behavior |
+| --- | --- |
+| `POST /api/auth/sign-in/social` | Send JSON with `provider: "google"`, `disableRedirect: true`, and `callbackURL` set to your same-origin landing path. Navigate the browser to the returned `url`. |
+| `GET /api/auth/callback/google` | Google calls this endpoint. Better Auth completes OAuth, sets the session cookie, and redirects to the landing path. |
+| `GET /api/auth/get-session` | Returns `{ user, expiresAt }` for a valid cookie session, otherwise `401`. |
+| `POST /api/auth/sign-out` | Invalidates the session and clears its cookie. |
+
+Google redirect-based sign-in is identity-only and does not request Gmail permissions or expose Google tokens. Gmail linking is a separate settings action.
+
+For a live smoke check, sign in with Google, verify `GET /api/auth/get-session` returns `200`, then sign out and verify it returns `401`.
+
+## Mail Butler API
+
+All routes below are under `/api/mail-butler`. Use the Better Auth session cookie, send `Origin` matching the origin of `BETTER_AUTH_URL` on mutations, and send `Content-Type: application/json` for `POST` and `PUT`.
+
+| Endpoint | Request / behavior |
+| --- | --- |
+| `GET /openrouter` | Read key and route status without returning the key. |
+| `PUT /openrouter/key` / `DELETE /openrouter/key` | Validate and save `{ "key": "…" }`, or remove the saved key. |
+| `GET /openrouter/models` | List eligible models, exact endpoints, and pricing. |
+| `PUT /openrouter/model` | Save `{ "model": "…", "endpoint": "…" }` from that list. |
+| `POST /gmail/connect` | Send `{}` to add a mailbox without replacing existing ones. Open the returned `url` in the browser holding the sign-in session. Only one link may be pending at a time. |
+| `POST /gmail/callback` | Send `{ "session_uri": "…" }` from the signed-in client that started the link. Returns `{ "linked": true }` or a JSON error; the client owns navigation. |
+| `GET /gmail/agent-access` | Returns `{ "enabled": false }` or `{ "enabled": true }` for signed-in user. |
+| `PUT /gmail/agent-access` | Strict JSON `{ "enabled": true }` or `{ "enabled": false }`; returns same status shape. |
+| `GET /gmail/accounts` | Returns `{ configured, accounts, pending }`. Each account has `accountId`, `state`, and `email` when `state` is `connected`. `pending` is `null`, `link_pending`, `link_expired`, or `disconnect_pending`. |
+| `DELETE /gmail/accounts/:accountId` | Disconnect only this mailbox. If revocation fails, refresh and retry that account. |
+| `DELETE /gmail/connect` | Cancel or retry cleanup of the pending link without disconnecting any linked mailbox. |
+| `GET /gmail` / `DELETE /gmail` | Legacy single-connection endpoints. If more than one connection or link exists, they return `409` with `gmail_account_required`. |
+| `GET /gmail/operations` | List supported Gmail operations and their input schemas. |
+| `POST /gmail/operations` | Send `{ "accountId": "…", "name": "…", "args": { … } }`. Reads return data directly; writes return a review pinned to that account. You can omit `accountId` only when exactly one mailbox is linked. |
+| `POST /gmail/reviews/:id` | Submit `{ "approve": true }` (or `false`) for a direct Gmail review. |
+| `POST /chat` | Send `{ "threadId": "<UUID>", "message": "…" }` to use linked Gmail accounts without a picker when Gmail chat is enabled. Send `accountId` to restrict a chat to one linked mailbox, or `accountId: null` for chat without Gmail. |
+| `POST /chat/resume` | Retired: valid old decisions return `409 chat_review_stale`; never dispatch. |
+| `GET /chat/threads` | List authenticated user's threads, with public UUIDs and safe display fields. |
+| `GET /chat/threads/:threadId` | Read privacy-shaped history; `pending` is always `null`. Public UUID only. Both reads accept `page=0&perPage=30`. See [history API contract and live acceptance](docs/chat-history.md). |
+
+Set `OPENROUTER_KEY_ENCRYPTION_KEY` to 32 random bytes in standard base64. Save your own OpenRouter key and select an eligible route before calling chat. The server rechecks the route before inference. Requests can incur charges.
+
+Gmail tools require an active mailbox linked through Composio and an explicitly cleared inference route. Gmail is enabled only by the local-development opt-in, not in `NODE_ENV=production`.
+
+Set the Composio project's **OAuth user verification** URL to the frontend's public HTTPS callback (`<public app origin>/gmail/callback` for the Vue app), not the API endpoint. Keep the same signed-in browser session for the round trip.
+
+### Gmail agent permission
+
+See [Gmail agent permission and user-run acceptance](docs/gmail-agent-access.md). Default off for all users. Enabling permits all supported Gmail actions, including sends and Trash, without individual review. Frontend must disclose model transfer, retention and full write scope. Direct manual review APIs remain compatible.
+
+## Chat storage and memory
+
+Persistent chat requires `MASTRA_DATABASE_URL`. Use the Supabase **Session pooler** (port `5432`) with the same TLS and CA configuration as `DATABASE_URL`. Mastra initializes its tables on first use in a separate `mail_butler_mastra` schema; the connecting role needs permission to create and update these objects. Keep that schema out of Supabase's exposed API schemas. Prisma does not manage Mastra's tables. Existing local SQLite data is not imported.
+
+`POST /api/mail-butler/chat` accepts `{ "threadId": "<UUID>", "message": "<new turn>" }` with the signed-in session and app origin. It returns newline-delimited JSON: `text` (`text`), `tool` (`id`, `name`, `status`), and either `done` (`truncated`) or `error` (`message`). Setup and validation failures before the stream use regular HTTP errors. A disconnect cancels generation; do not automatically retry an interrupted turn. Run without response buffering on this route. The API rejects overlapping turns for the same account and thread within a server process.
+
+Mastra uses the same account-scoped thread in ordinary and Gmail chat, without approval or consent resumes. It loads up to 20 recent messages and trims older context to an estimated 8,000-token prompt budget. Trimming does not delete stored messages. Saved tone, signature, and VIP preferences remain available in Gmail chat, but the model cannot update account-wide preferences while Gmail tools are available. **Observational Memory is off.** Never paste credentials into chat.
+
+Gmail tool inputs, results, extracted text and summaries may persist in PostgreSQL and be reused. Private threads bind to the enabled user grant revision, pinned/all mailbox scope and model route. Grant updates, revocation, mailbox or route changes require a new private thread. Previous-format private threads require a new chat; history is not erased. See [permission contract](docs/gmail-agent-access.md).
+
+Chat uses ordinary streaming with no per-operation consent/review. Obsolete resume decisions never authorize execution. Disabling cancels future access, not already dispatched Gmail changes; inspect Gmail before retrying uncertain actions.
+
+On a requested attachment download, the ordinary stream emits `{ type: "attachment", fileName, downloadUrl }`. This is a client download event, not model-generated text. Do not copy the link into chat history, analytics, or logs. Mail Butler does not persist it; [Composio stages the file](https://docs.composio.dev/kb/guide/platform-file-storage), and the signed URL expires independently of the chat.
+
+The opt-in chat test uses a migrated disposable `mailbutler_mastra_acceptance` database on `127.0.0.1` via `MAIL_BUTLER_MASTRA_TEST_DATABASE_URL`; model traffic is intercepted. This does not verify live provider behavior.
+
+Run `npm test` for local checks. Run `npm start` to launch the compiled server.

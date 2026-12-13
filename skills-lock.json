@@ -1,0 +1,19 @@
+{
+  "skills": {
+    "composio": {
+      "commit": "ec9d7a16944e64f66f306bea4f595e4ebc847bc8",
+      "computedHash": "2dbe4ae6bd7458d2c131c3706e2a7770edcf29232d194b5dba81c3f7016b5aac",
+      "skillPath": "skills/composio/SKILL.md",
+      "source": "ComposioHQ/composio",
+      "sourceType": "github"
+    },
+    "mastra": {
+      "commit": "5d713325d394fd3c8014ae5c3d1b47c4483e470a",
+      "computedHash": "cba5ec6cb0ad7a21f4874fdec7e4b3e707fb7acd5a086a18ca1163f9217f113a",
+      "skillPath": "skills/mastra/SKILL.md",
+      "source": "mastra-ai/skills",
+      "sourceType": "github"
+    }
+  },
+  "version": 2
+}
