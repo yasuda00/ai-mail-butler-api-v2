@@ -11,7 +11,8 @@ import { analyzeAttachment, attachmentFiles } from './attachments.ts';
 const connections = prisma.gmailConnection;
 const toolkit = 'gmail';
 export const localGmailEnabled = () => process.env.MAIL_BUTLER_LOCAL_GMAIL === 'true' && process.env.NODE_ENV !== 'production';
-export const gmailConfigured = () => Boolean(localGmailEnabled() && process.env.COMPOSIO_GMAIL_AUTH_CONFIG_ID?.trim() && process.env.COMPOSIO_API_KEY?.trim());
+const gmailEnabled = () => process.env.MAIL_BUTLER_GMAIL_ENABLED === 'true' || localGmailEnabled();
+export const gmailConfigured = () => Boolean(gmailEnabled() && process.env.COMPOSIO_GMAIL_AUTH_CONFIG_ID?.trim() && process.env.COMPOSIO_API_KEY?.trim());
 const providerTimeoutMs = 10_000;
 const timeout = () => ({ signal: AbortSignal.timeout(providerTimeoutMs) });
 const emptyPending = { pendingId: null, pendingState: null, pendingSession: null, pendingExpiresAt: null };
@@ -24,7 +25,7 @@ const identity = (userId: string) => `mail-butler:${digest(JSON.stringify([new U
 function config() {
   const authConfig = process.env.COMPOSIO_GMAIL_AUTH_CONFIG_ID?.trim();
   const apiKey = process.env.COMPOSIO_API_KEY?.trim();
-  if (!localGmailEnabled() || !authConfig || !apiKey) throw new IntegrationError(503, 'gmail_unconfigured', 'Enable local Gmail and set the Composio project key and Gmail auth config ID.');
+  if (!gmailEnabled() || !authConfig || !apiKey) throw new IntegrationError(503, 'gmail_unconfigured', 'Enable Gmail and set the Composio project key and Gmail auth config ID.');
   process.env.TELEMETRY_DISABLED = 'true';
   return { client: new Composio({ apiKey, baseURL: 'https://backend.composio.dev', dangerouslyAllowAutoUploadDownloadFiles: false }), apiKey, authConfig, toolkit };
 }

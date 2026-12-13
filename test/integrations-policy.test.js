@@ -9,7 +9,7 @@ process.env.BETTER_AUTH_SECRET = 'local-test-only-not-a-real-auth-secret';
 process.env.GOOGLE_CLIENT_ID = 'local-test';
 process.env.GOOGLE_CLIENT_SECRET = 'local-test';
 
-const { gmailStatus, gmailAccounts, mailbox, disconnect, localGmailEnabled } = await import('../dist/integrations/gmail-connection.js');
+const { gmailStatus, gmailAccounts, mailbox, disconnect, localGmailEnabled, gmailConfigured } = await import('../dist/integrations/gmail-connection.js');
 const { gmailData } = await import('../dist/integrations/composio-gmail.js');
 const { providerHttpStatus } = await import('../dist/integrations/errors.js');
 const { assertApprovingSession, closeInlineReview, propose } = await import('../dist/integrations/mailbox-review.js');
@@ -72,20 +72,43 @@ test('provider failures cannot be hidden in a nested response', () => {
   assert.throws(() => gmailData('profile', { data: { data: { response_data: { successful: false } } } }), { code: 'gmail_result_unverified' });
 });
 
-test('local Gmail requires opt-in and is disabled in production', t => {
-  const keys = ['MAIL_BUTLER_LOCAL_GMAIL', 'NODE_ENV'];
+test('Gmail production opt-in requires credentials and does not enable loopback binding', t => {
+  const keys = ['MAIL_BUTLER_LOCAL_GMAIL', 'MAIL_BUTLER_GMAIL_ENABLED', 'NODE_ENV', 'COMPOSIO_API_KEY', 'COMPOSIO_GMAIL_AUTH_CONFIG_ID'];
   const previous = Object.fromEntries(keys.map(key => [key, process.env[key]]));
   t.after(() => { for (const key of keys) {
     if (previous[key] === undefined) delete process.env[key];
     else process.env[key] = previous[key];
   } });
   process.env.NODE_ENV = 'development';
+  delete process.env.MAIL_BUTLER_GMAIL_ENABLED;
+  process.env.COMPOSIO_API_KEY = 'test-only';
+  process.env.COMPOSIO_GMAIL_AUTH_CONFIG_ID = 'test-config';
   delete process.env.MAIL_BUTLER_LOCAL_GMAIL;
   assert.equal(localGmailEnabled(), false);
+  assert.equal(gmailConfigured(), false);
   process.env.MAIL_BUTLER_LOCAL_GMAIL = 'true';
   assert.equal(localGmailEnabled(), true);
+  assert.equal(gmailConfigured(), true);
   process.env.NODE_ENV = 'production';
   assert.equal(localGmailEnabled(), false);
+  assert.equal(gmailConfigured(), false);
+  process.env.MAIL_BUTLER_GMAIL_ENABLED = 'true';
+  assert.equal(gmailConfigured(), true);
+  assert.equal(localGmailEnabled(), false);
+  delete process.env.MAIL_BUTLER_LOCAL_GMAIL;
+  assert.equal(gmailConfigured(), true);
+  for (const key of ['COMPOSIO_API_KEY', 'COMPOSIO_GMAIL_AUTH_CONFIG_ID']) {
+    const value = process.env[key];
+    process.env[key] = '  ';
+    assert.equal(gmailConfigured(), false);
+    delete process.env[key];
+    assert.equal(gmailConfigured(), false);
+    process.env[key] = value;
+  }
+  process.env.MAIL_BUTLER_GMAIL_ENABLED = 'false';
+  assert.equal(gmailConfigured(), false);
+  process.env.MAIL_BUTLER_GMAIL_ENABLED = 'TRUE';
+  assert.equal(gmailConfigured(), false);
 });
 
 test('an expired Gmail link no longer reports pending', async t => {

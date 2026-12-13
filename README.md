@@ -69,7 +69,15 @@ All routes below are under `/api/mail-butler`. Use the Better Auth session cooki
 
 Set `OPENROUTER_KEY_ENCRYPTION_KEY` to 32 random bytes in standard base64. Save your own OpenRouter key and select an eligible route before calling chat. The server rechecks the route before inference. Requests can incur charges.
 
-Gmail tools require an active mailbox linked through Composio and an explicitly cleared inference route. Gmail is enabled only by the local-development opt-in, not in `NODE_ENV=production`.
+Gmail tools require an active mailbox linked through Composio and an explicitly cleared inference route. Set `MAIL_BUTLER_GMAIL_ENABLED=true`, `COMPOSIO_API_KEY`, and `COMPOSIO_GMAIL_AUTH_CONFIG_ID` on the backend to enable Gmail in any environment, including `NODE_ENV=production`. Missing credentials keep Gmail unconfigured. The legacy `MAIL_BUTLER_LOCAL_GMAIL=true` opt-in still enables Gmail only outside production and binds the API to loopback; leave it unset or false on Render.
+
+### Render backend with a Vercel frontend
+
+Keep `NODE_ENV=production`. Set the Gmail variables above in Render, along with the existing database, encryption, and auth settings. Set `BETTER_AUTH_URL` to the frontend's public HTTPS origin and `BETTER_AUTH_ERROR_PATH=/sign-in`. Register `<public app origin>/api/auth/callback/google` in the Google OAuth web client. Proxy `/api/auth/*` and `/api/mail-butler/*` from Vercel to the Render backend before the SPA fallback; the browser and auth callbacks must use the same frontend origin.
+
+Redeploy the backend after changing environment variables. Sign in through the frontend, then check `/api/mail-butler/gmail/accounts`: `configured: true` means the enable flag and credentials are present, not that Composio validated them. Use Connect Gmail, complete the browser authorization, and verify the account returns `state: "connected"` with the expected email. Configure the Composio verification URL below before linking. Run the remaining live checks in [the user acceptance runbook](docs/gmail-agent-access.md) yourself; do not share your keys.
+
+Uploads and direct-action reviews remain process-local and are lost on restarts or Render sleep. Use a single backend instance; horizontal scaling requires shared staging/review storage. Render Free memory may be insufficient for concurrent PDF/OCR parsing; production Gmail enablement does not establish attachment capacity.
 
 Set the Composio project's **OAuth user verification** URL to the frontend's public HTTPS callback (`<public app origin>/gmail/callback` for the Vue app), not the API endpoint. Keep the same signed-in browser session for the round trip.
 
