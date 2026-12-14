@@ -66,8 +66,11 @@ export async function saveKey(userId: string, key: string) {
   const ciphertext = seal(userId, key);
   const check = z.object({ data: z.object({ label: z.string() }) }).safeParse(await get('/key', key));
   if (!check.success) throw asUnavailable();
+  const selected = (await catalog(key))[0];
+  if (selected) await revalidate(key, selected.model, selected.endpoint);
+  const route = { model: selected?.model ?? null, endpoint: selected?.endpoint ?? null };
   const revision = randomUUID();
-  await db.upsert({ where: { userId }, create: { userId, ciphertext, revision }, update: { ciphertext, revision, model: null, endpoint: null } });
+  await db.upsert({ where: { userId }, create: { userId, ciphertext, revision, ...route }, update: { ciphertext, revision, ...route } });
   return keyStatus(userId);
 }
 
@@ -88,22 +91,22 @@ async function catalog(key: string, signal?: AbortSignal) {
   const models = z.object({ data: z.array(z.object({ id: z.string() })) }).safeParse(rawModels);
   if (!candidates.success || !models.success) throw asUnavailable();
   const allowed = new Set(models.data.data.map(m => m.id));
-  return candidates.data.data.flatMap(raw => {
+  const eligible = candidates.data.data.flatMap(raw => {
     const row = endpointRow.safeParse(raw);
     return row.success && allowed.has(row.data.model_id) && ['tools', 'tool_choice', 'max_tokens'].every(p => row.data.supported_parameters.includes(p))
       ? [{ model: row.data.model_id, name: row.data.model_name, endpoint: row.data.tag, pricing: row.data.pricing }] : [];
   });
+  const counts = new Map<string, number>();
+  for (const m of eligible) {
+    const id = `${m.model}:${m.endpoint}`;
+    counts.set(id, (counts.get(id) ?? 0) + 1);
+  }
+  return eligible.filter(m => counts.get(`${m.model}:${m.endpoint}`) === 1);
 }
 
 export async function listModels(userId: string) {
   const row = await setting(userId);
-  const models = await catalog(unseal(userId, row.ciphertext));
-  const counts = new Map<string, number>();
-  for (const m of models) {
-    const id = `${m.model}:${m.endpoint}`;
-    counts.set(id, (counts.get(id) ?? 0) + 1);
-  }
-  return models.filter(m => counts.get(`${m.model}:${m.endpoint}`) === 1);
+  return catalog(unseal(userId, row.ciphertext));
 }
 
 async function revalidate(key: string, model: string, endpoint: string, signal?: AbortSignal) {

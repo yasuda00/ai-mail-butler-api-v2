@@ -48,7 +48,7 @@ All routes below are under `/api/mail-butler`. Use the Better Auth session cooki
 | Endpoint | Request / behavior |
 | --- | --- |
 | `GET /openrouter` | Read key and route status without returning the key. |
-| `PUT /openrouter/key` / `DELETE /openrouter/key` | Validate and save `{ "key": "…" }`, or remove the saved key. |
+| `PUT /openrouter/key` / `DELETE /openrouter/key` | Validate and save `{ "key": "…" }`, auto-selecting the first eligible model and exact endpoint in catalog order, or remove the saved key. |
 | `GET /openrouter/models` | List eligible models, exact endpoints, and pricing. |
 | `PUT /openrouter/model` | Save `{ "model": "…", "endpoint": "…" }` from that list. |
 | `POST /gmail/connect` | Send `{}` to add a mailbox without replacing existing ones. Open the returned `url` in the browser holding the sign-in session. Only one link may be pending at a time. |
@@ -67,7 +67,7 @@ All routes below are under `/api/mail-butler`. Use the Better Auth session cooki
 | `GET /chat/threads` | List authenticated user's threads, with public UUIDs and safe display fields. |
 | `GET /chat/threads/:threadId` | Read privacy-shaped history; `pending` is always `null`. Public UUID only. Both reads accept `page=0&perPage=30`. See [history API contract and live acceptance](docs/chat-history.md). |
 
-Set `OPENROUTER_KEY_ENCRYPTION_KEY` to 32 random bytes in standard base64. Save your own OpenRouter key and select an eligible route before calling chat. The server rechecks the route before inference. Requests can incur charges.
+Set `OPENROUTER_KEY_ENCRYPTION_KEY` to 32 random bytes in standard base64. Saving your own OpenRouter key automatically selects and validates the first eligible route; the response includes `configured`, `model`, and `endpoint`. Use the model picker to change it. If no eligible route exists, the key is saved with `model` and `endpoint` set to `null`; chat remains blocked until an eligible route is selected. Replacing the key selects a fresh default. Catalog order does not imply cheapest or best. The server rechecks the route before inference. Requests can incur charges; catalog prices may change and no spending cap is enforced.
 
 Gmail tools require an active mailbox linked through Composio and an explicitly cleared inference route. Set `MAIL_BUTLER_GMAIL_ENABLED=true`, `COMPOSIO_API_KEY`, and `COMPOSIO_GMAIL_AUTH_CONFIG_ID` on the backend to enable Gmail in any environment, including `NODE_ENV=production`. Missing credentials keep Gmail unconfigured. The legacy `MAIL_BUTLER_LOCAL_GMAIL=true` opt-in still enables Gmail only outside production and binds the API to loopback; leave it unset or false on Render.
 
