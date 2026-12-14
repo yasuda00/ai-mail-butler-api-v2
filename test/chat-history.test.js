@@ -49,10 +49,14 @@ test('history exposes only display text, omitting uploads, links, credentials an
   assert.doesNotMatch(JSON.stringify(result), /download.test|signature|sk-or/);
 });
 test('history hides legacy tool markup in assistant replies without altering user text', () => {
-  const raw = '<｜DSML｜calls><｜DSML｜invoke name="get_thread">fixture-argument</｜DSML｜invoke></｜DSML｜calls>';
-  const row = { id: 'message', createdAt: new Date(), content: { parts: [{ type: 'text', text: raw.slice(0, 5) }, { type: 'text', text: raw.slice(5) }] } };
-  assert.equal(messageDisplay({ ...row, role: 'assistant' }).parts[0].text, 'The reply contained an invalid tool request instead of an answer.');
-  assert.equal(messageDisplay({ ...row, role: 'user' }).parts[0].text, raw);
+  for (const raw of [
+    '<｜DSML｜calls><｜DSML｜invoke name="get_thread">fixture-argument</｜DSML｜invoke></｜DSML｜calls>',
+    '<|tool_call>call:search_threads{mailbox:<|"|>fixture@example.test<|"|>}<tool_call|>',
+  ]) {
+    const row = { id: 'message', createdAt: new Date(), content: { parts: [{ type: 'text', text: raw.slice(0, 5) }, { type: 'text', text: raw.slice(5) }] } };
+    assert.equal(messageDisplay({ ...row, role: 'assistant' }).parts[0].text, 'The reply contained an invalid tool request instead of an answer.');
+    assert.equal(messageDisplay({ ...row, role: 'user' }).parts[0].text, raw);
+  }
 });
 test('paused stream and recovery share exact card serialization', () => {
   const card = { kind: 'consent', name: 'operation', details: { message: 'Review this request.' }, expiresAt: Date.now() + 1000 };

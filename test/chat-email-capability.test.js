@@ -248,6 +248,22 @@ test('the same saved chat sees newly verified Gmail links without changing store
   assert.equal(history.body.thread.threadId, generalId);
   assert.ok(history.body.messages.some(message => message.parts[0].text === 'Gmail search is now available.'));
 
+  // The same chat has no live Gmail after the last link is removed.
+  links = [];
+  const beforeDisconnectTurn = [ownershipReads, profileReads];
+  modelText = ['<|to', 'ol_call>call:search_threads{mailbox:<|"|>first@example.test<|"|>,pageSize:2,query:<|"|>label:inbox<|"|>}<tool_call|>',
+    '<|tool_call>call:search_threads{mailbox:<|"|>new@example.test<|"|>}<tool_call|>'];
+  const disconnectedNotice = 'Gmail is disconnected. Reconnect it in Settings to check new emails.';
+  const disconnectedReply = await send('Check my latest emails', general);
+  assert.ok(!modelRequest.tools?.length);
+  assert.deepEqual([ownershipReads, profileReads], beforeDisconnectTurn);
+  assert.deepEqual(disconnectedReply, [{ type: 'text', text: disconnectedNotice }, { type: 'done', truncated: false }]);
+  const disconnectedMessages = await memoryStore.listMessages({ threadId: generalStoredId, resourceId: caller.userId });
+  assert.equal(disconnectedMessages.messages.at(-1).content.parts.filter(p => p.type === 'text').map(p => p.text).join(''), disconnectedNotice);
+  await getChatHistory({ query: {}, params: general }, history);
+  assert.equal(history.body.messages.at(-1).parts[0].text, disconnectedNotice);
+  assert.deepEqual((await storedGeneral()).metadata, boundMetadata);
+
   // Hold the stream open past the deadline without contacting either provider.
   const deadline = new AbortController();
   const originalTimeout = AbortSignal.timeout;

@@ -1,7 +1,7 @@
 import { REPROCESS_PART_KEY, type OutputProcessor } from '@mastra/core/processors';
 import type { ChunkType } from '@mastra/core/stream';
 
-const markers = ['<|DSML|', '</|DSML|'];
+const markers = ['<|DSML|', '</|DSML|', '<|tool_call>', '<tool_call|>'];
 export const invalidToolReply = 'The reply contained an invalid tool request instead of an answer.';
 
 export function toolMarkupFilter(notice: string) {
@@ -11,7 +11,11 @@ export function toolMarkupFilter(notice: string) {
     if (blocked) return '';
     const text = pending + delta;
     const normalized = text.replaceAll('｜', '|');
-    const start = normalized.search(/<\/?\|DSML\|/);
+    let start = -1;
+    for (const marker of markers) {
+      const index = normalized.indexOf(marker);
+      if (index >= 0 && (start === -1 || index < start)) start = index;
+    }
     if (start !== -1) {
       blocked = true;
       pending = '';
