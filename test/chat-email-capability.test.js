@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import test from 'node:test';
+import { InMemoryStore } from '@mastra/core/storage';
 
 Object.assign(process.env, {
   DATABASE_URL: 'postgresql://local:***@127.0.0.1:1/not_used',
@@ -28,6 +29,7 @@ test('chat preserves saved provenance, allows saved-only discussion, and fences 
   const originalMetadata = structuredClone(row.metadata);
   let links = [], sessionOwner = caller.userId, routeRow;
   let modelCalls = 0, recallCalls = 0, keyReads = 0;
+  let completion;
   function stub(delegate, name, implementation) {
     const original = delegate[name];
     delegate[name] = implementation;
@@ -38,7 +40,7 @@ test('chat preserves saved provenance, allows saved-only discussion, and fences 
   stub(prisma.openRouterSetting, 'upsert', async ({ create }) => { routeRow = create; });
   stub(prisma.openRouterSetting, 'findUnique', async () => { keyReads++; return routeRow; });
   const supported_parameters = ['tools', 'tool_choice', 'max_tokens'];
-  t.mock.method(globalThis, 'fetch', async (input) => {
+  t.mock.method(globalThis, 'fetch', async (input, init) => {
     const url = new URL(typeof input === 'string' ? input : input.url);
     assert.equal(url.origin, 'https://openrouter.ai');
     switch (url.pathname) {
@@ -46,17 +48,18 @@ test('chat preserves saved provenance, allows saved-only discussion, and fences 
       case '/api/v1/models/user': return Response.json({ data: [{ id: 'example/model' }] });
       case '/api/v1/endpoints/zdr': return Response.json({ data: [{ model_id: 'example/model', model_name: 'Local', tag: 'example/exact', safety_retention: false, status: 0, context_length: 16000, supported_parameters, supports_tool_choice: { auto: true }, pricing: { prompt: '0', completion: '0' } }] });
       case '/api/v1/models/example/model/endpoints': return Response.json({ data: { id: 'example/model', endpoints: [{ tag: 'example/exact', supported_parameters }] } });
+      case '/api/v1/chat/completions': return completion(new Request(input, init));
       default: assert.fail('No inference or Gmail transport allowed');
     }
   });
-  await saveKey(caller.userId, '«redacted:sk-…»');
+  await saveKey(caller.userId, ['sk', 'or', 'localfixture'.repeat(3)].join('-'));
   const storage = mastra.getStorage();
   const agent = mastra.getAgent('mailButler');
   const memory = await agent.getMemory();
   t.mock.method(storage.pool, 'connect', async () => ({ query: async () => ({ rows: [{ locked: true }] }), release() {} }));
   t.mock.method(storage.pool, 'query', async () => ({ rows: [] }));
   t.mock.method(storage, 'init', async () => {});
-  t.mock.method(storage, 'getStore', async () => ({ getThreadById: async () => row }));
+  const mockStore = t.mock.method(storage, 'getStore', async () => ({ getThreadById: async () => row }));
   t.mock.method(memory, 'getThreadById', async () => row);
   t.mock.method(memory, 'saveMessages', async ({ messages, memoryConfig }) => {
     assert.equal(memoryConfig.workingMemory.enabled, false);
@@ -65,7 +68,7 @@ test('chat preserves saved provenance, allows saved-only discussion, and fences 
   });
   t.mock.method(memory, 'recall', async () => { recallCalls++; assert.fail('Route fixture must not recall protected messages'); });
   let lastOptions;
-  t.mock.method(agent, 'stream', async (_message, options) => {
+  const mockStream = t.mock.method(agent, 'stream', async (_message, options) => {
     modelCalls++;
     lastOptions = options;
     assert.deepEqual(await memory.listTools(options.memory.options), {});
@@ -73,10 +76,10 @@ test('chat preserves saved provenance, allows saved-only discussion, and fences 
     await options.inputProcessors[1].processLLMRequest({ abort: message => { throw new Error(message); } });
     return { fullStream: (async function* () { yield { type: 'text-delta', payload: { text: 'Local answer' } }; })(), finishReason: Promise.resolve('stop') };
   });
-  async function send() {
+  async function send(message = 'Discuss this or answer a general question') {
     const res = Object.assign(new EventEmitter(), { locals: { caller }, headersSent: false, destroyed: false, chunks: [],
       set() {}, flushHeaders() { this.headersSent = true; }, write(value) { this.chunks.push(JSON.parse(value)); return true; }, end() {} });
-    await streamChat({ body: { threadId, message: 'Discuss this or answer a general question' } }, res);
+    await streamChat({ body: { threadId, message } }, res);
     return res.chunks;
   }
   for (const currentLinks of [[], ['replacement'], ['original', 'additional']]) {
@@ -106,4 +109,37 @@ test('chat preserves saved provenance, allows saved-only discussion, and fences 
   assert.equal(modelCalls, beforeForeign);
   assert.equal(recallCalls, 0);
   await assert.rejects(resumeChat({ body: { threadId, id: randomUUID(), approve: true } }, {}), { code: 'chat_review_stale' });
+
+  // Stub only the transport and storage for the regression, not the Mastra text stream.
+  sessionOwner = caller.userId;
+  links = [];
+  mockStream.mock.restore();
+  memory.saveMessages.mock.restore();
+  memory.recall.mock.restore();
+  const fixture = new InMemoryStore({ id: 'chat-text-regression' });
+  const memoryStore = await fixture.getStore('memory');
+  await memoryStore.saveThread({ thread: { ...row, createdAt: new Date(), updatedAt: new Date() } });
+  mockStore.mock.mockImplementation(domain => fixture.getStore(domain));
+
+  const toolText = ['<｜D', 'SML｜ca', 'lls>\n<｜DSML｜invoke name="get_thread">',
+    '<｜DSML｜parameter name="threadId">fixture-argument</｜DSML｜parameter>',
+    '</｜DSML｜invoke>\n</｜DSML｜calls>'];
+  let modelText = toolText;
+  completion = async request => {
+    const body = await request.json();
+    assert.ok(!body.tools?.length);
+    const events = [...modelText.map(content => ({ delta: { content }, finish_reason: null })), { delta: {}, finish_reason: 'stop' }];
+    return new Response(events.map(choice => `data: ${JSON.stringify({ id: 'fixture', model: 'example/model', created: 0, object: 'chat.completion.chunk', choices: [{ index: 0, ...choice }] })}\n\n`).join(''), { headers: { 'Content-Type': 'text/event-stream' } });
+  };
+  const notice = 'Gmail is disconnected. Reconnect it in Settings to check new emails.';
+  const result = await send('Check my second latest email');
+  assert.deepEqual(result, [{ type: 'text', text: notice }, { type: 'done', truncated: false }]);
+  const saved = await memoryStore.listMessages({ threadId: row.id, resourceId: caller.userId });
+  assert.deepEqual(saved.messages.map(({ role, content }) => [role, content.parts.filter(p => p.type === 'text').map(p => p.text).join('')]), [
+    ['user', 'Check my second latest email'], ['assistant', notice],
+  ]);
+  modelText = ['Here is the saved ', 'summary: 2 < 3', ' and `get_thread` is just a name. ', 'Symbol: <'];
+  const followUp = await send('Discuss the saved conversation');
+  assert.equal(followUp.filter(event => event.type === 'text').map(event => event.text).join(''), modelText.join(''));
+  assert.equal(followUp.at(-1).type, 'done');
 });
