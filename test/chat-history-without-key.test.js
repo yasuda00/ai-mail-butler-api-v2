@@ -60,7 +60,7 @@ test('owned history remains readable without a key; inference still requires one
   t.after(() => { sessionDelegate.findUnique = findSession; });
   row.metadata[historyBindingKey] = chatHistoryBinding(caller.userId, { ids: ['disconnected-account'], revision: 'old-grant' });
   await getChatHistory({ query: {}, params: { threadId } }, res);
-  assert.equal(res.body.emailState, 'access-required');
+  assert.equal(Object.hasOwn(res.body, 'emailState'), false);
   assert.equal(res.body.messages[0].parts[0].text, 'Saved answer remains readable.');
   assert.equal(recalls, 2);
 
@@ -70,7 +70,7 @@ test('owned history remains readable without a key; inference still requires one
   connections.findMany = async () => [];
   t.after(() => { connections.findMany = findConnections; });
   await getChatHistory({ query: {}, params: { threadId } }, res);
-  assert.equal(res.body.emailState, 'disconnected');
+  assert.equal(Object.hasOwn(res.body, 'emailState'), false);
   assert.equal(res.body.messages[0].parts[0].text, 'Saved answer remains readable.');
   assert.equal(recalls, 3);
 
