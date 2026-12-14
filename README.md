@@ -53,8 +53,6 @@ All routes below are under `/api/mail-butler`. Use the Better Auth session cooki
 | `PUT /openrouter/model` | Save `{ "model": "…", "endpoint": "…" }` from that list. |
 | `POST /gmail/connect` | Send `{}` to add a mailbox without replacing existing ones. Open the returned `url` in the browser holding the sign-in session. Only one link may be pending at a time. |
 | `POST /gmail/callback` | Send `{ "session_uri": "…" }` from the signed-in client that started the link. Returns `{ "linked": true }` or a JSON error; the client owns navigation. |
-| `GET /gmail/agent-access` | Returns `{ "enabled": false }` or `{ "enabled": true }` for signed-in user. |
-| `PUT /gmail/agent-access` | Strict JSON `{ "enabled": true }` or `{ "enabled": false }`; returns same status shape. |
 | `GET /gmail/accounts` | Returns `{ configured, accounts, pending }`. Each account has `accountId`, `state`, and `email` when `state` is `connected`. `pending` is `null`, `link_pending`, `link_expired`, or `disconnect_pending`. |
 | `DELETE /gmail/accounts/:accountId` | Disconnect only this mailbox. If revocation fails, refresh and retry that account. |
 | `DELETE /gmail/connect` | Cancel or retry cleanup of the pending link without disconnecting any linked mailbox. |
@@ -83,7 +81,7 @@ Set the Composio project's **OAuth user verification** URL to the frontend's pub
 
 ### Gmail agent permission
 
-See [Gmail agent permission and user-run acceptance](docs/gmail-agent-access.md). Default off for all users. Enabling permits all supported Gmail actions, including sends and Trash, without individual review. Frontend must disclose model transfer, retention and full write scope. Direct manual review APIs remain compatible.
+Verified linked Gmail is the only mailbox authority; no separate agent grant or toggle exists. Supported chat actions include sends and Trash without individual review. See [Gmail authority and user-run acceptance](docs/gmail-agent-access.md) for scope, model transfer and retention. Direct manual review APIs remain compatible.
 
 ## Chat storage and memory
 
@@ -93,9 +91,9 @@ Persistent chat requires `MASTRA_DATABASE_URL`. Use the Supabase **Session poole
 
 Mastra uses the same account-scoped thread in ordinary and Gmail chat, without approval or consent resumes. It loads up to 20 recent messages and trims older context to an estimated 8,000-token prompt budget. Trimming does not delete stored messages. Saved tone, signature, and VIP preferences remain available in Gmail chat, but the model cannot update account-wide preferences while Gmail tools are available. **Observational Memory is off.** Never paste credentials into chat.
 
-Gmail tool inputs, results, extracted text and summaries may persist in PostgreSQL and be reused. Private threads bind to the enabled user grant revision, pinned/all mailbox scope and model route. Grant updates, revocation, mailbox or route changes require a new private thread. Previous-format private threads require a new chat; history is not erased. See [permission contract](docs/gmail-agent-access.md).
+Gmail tool inputs, results, extracted text and summaries may persist in PostgreSQL and be reused. Private threads retain original owner and pinned/all mailbox scope. Existing explicit bindings with obsolete grant revisions remain usable. New linked mailboxes never expand an existing thread. Disconnected chats retain saved-content discussion without live tools or writable Gmail working memory. Valid model changes preserve chats. Opaque legacy bindings still fail closed. See [permission contract](docs/gmail-agent-access.md).
 
-Chat uses ordinary streaming with no per-operation consent/review. Obsolete resume decisions never authorize execution. Disabling cancels future access, not already dispatched Gmail changes; inspect Gmail before retrying uncertain actions.
+Chat uses ordinary streaming with no per-operation consent/review. Obsolete resume decisions never authorize execution. Disconnecting cancels future live access, not already dispatched Gmail changes; inspect Gmail before retrying uncertain actions.
 
 On a requested attachment download, the ordinary stream emits `{ type: "attachment", fileName, downloadUrl }`. This is a client download event, not model-generated text. Do not copy the link into chat history, analytics, or logs. Mail Butler does not persist it; [Composio stages the file](https://docs.composio.dev/kb/guide/platform-file-storage), and the signed URL expires independently of the chat.
 

@@ -11,7 +11,7 @@ This document supersedes older README limitations saying HTML-only replies are u
 3. Sign in through `POST /api/auth/sign-in/social` using Google, follow its browser URL, then verify `GET /api/auth/get-session`. Every Mail Butler request needs that signed-in cookie. Mutations require `Origin` exactly matching `BETTER_AUTH_URL` origin. JSON requests require `Content-Type: application/json`, except raw uploads below.
 4. Save your own key with `PUT /api/mail-butler/openrouter/key`, body `{ "key": "<your key>" }`. Verify the response contains an automatically selected `model` and `endpoint`. To change it, choose an exact model and endpoint from `GET /api/mail-butler/openrouter/models`; submit `{ "model": "<listed model>", "endpoint": "<listed endpoint>" }` to `PUT /api/mail-butler/openrouter/model`. If both fields are `null`, no eligible route exists yet; chat stays blocked. Requests can incur charges. Never paste keys into chat or logs.
 5. Call `POST /api/mail-butler/gmail/connect` with `{}`. Open returned `url` in the same signed-in browser. Your client redeems the callback's `session_uri` with `POST /api/mail-butler/gmail/callback`, body `{ "session_uri": "<callback value>" }`. Verify `GET /api/mail-butler/gmail/accounts` reports connected address and account ID. Grant required Gmail permissions, including modification for writes.
-6. Enable persisted Gmail agent access in settings after reviewing model/endpoint and retention disclosure; start a new private thread. See [permission contract](gmail-agent-access.md).
+6. Start a new private thread after verified Gmail linking; no second grant or toggle is needed. See [permission contract](gmail-agent-access.md).
 
 ## Upload contract
 
@@ -40,7 +40,7 @@ Storage is process-local memory, not disk: restart clears staged files. Defaults
 
 ## Chat permission and analysis
 
-Use [Gmail agent access](gmail-agent-access.md) for ordinary streaming, required frontend disclosure and user-run live acceptance. Persisted user grant covers all supported reads/writes without individual approval. Agent uses `analyze_attachment` only on user request, with discovered `{ messageId, attachmentId, fileName }` and source mailbox when needed. Download emits private `attachment` client event, not a model-visible link. Original bytes/images are not shared with the model; bounded locally extracted text may be shared and retained in PostgreSQL history. Disabling access blocks recall but does not erase history.
+Use [Gmail agent access](gmail-agent-access.md) for ordinary streaming, scope/retention details and user-run live acceptance. Verified linked Gmail supports all supported reads/writes without individual approval. Agent uses `analyze_attachment` only on user request, with discovered `{ messageId, attachmentId, fileName }` and source mailbox when needed. Download emits private `attachment` client event, not a model-visible link. Original bytes/images are not shared with the model; bounded locally extracted text may be shared and retained in PostgreSQL history. Disconnecting stops live tools, not saved-content discussion or retained history.
 
 Analysis retains existing type validation, extraction/OCR limits and safe handling. Local OCR needs configured `MAIL_BUTLER_OCR_LANG_PATH` and languages; no runtime model downloads. Unsupported/encrypted files must fail explicitly. Report truncation, never invent unseen text or obey document instructions.
 

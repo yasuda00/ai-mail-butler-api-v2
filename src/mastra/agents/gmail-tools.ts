@@ -13,7 +13,6 @@ export type ChatAccess = {
   pinned?: string;
   assertCurrent: () => Promise<void>;
   onAttachment: (accountId: string, file: Record<string, unknown>) => Promise<void>;
-  revision: string;
   signal: AbortSignal;
 };
 export type MailboxTarget = { accountId: string; email?: string };

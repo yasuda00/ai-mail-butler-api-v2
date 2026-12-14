@@ -38,7 +38,7 @@ test('enabled request exposes every supported operation without approval and rev
   let enabled = true;
   const requestContext = new RequestContext([['userId', 'first']]);
   grantGmailTools(requestContext, { userId: 'first', sessionId: 'session' }, {
-    ids: ['account'], activeIds: ['account'], revision: 'grant-revision', signal: AbortSignal.timeout(1000),
+    ids: ['account'], activeIds: ['account'], signal: AbortSignal.timeout(1000),
     onAttachment: () => assert.fail('No attachment access'),
     async assertCurrent() { if (!enabled) throw new Error('revoked'); },
   });

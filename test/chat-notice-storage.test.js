@@ -4,7 +4,7 @@ import test from 'node:test';
 import { InMemoryStore } from '@mastra/core/storage';
 import { ChatMemory } from '../dist/mastra/agents/mail-butler.js';
 
-test('server-authored notice and attempted turn persist without recall or working-memory tools', async () => {
+test('saved-content-only transcript persists with working-memory tools disabled', async () => {
   const storage = new InMemoryStore({ id: 'notice-local-check' });
   const memory = new ChatMemory({ storage, options: { semanticRecall: false, observationalMemory: false } });
   const threadId = randomUUID(), resourceId = randomUUID();

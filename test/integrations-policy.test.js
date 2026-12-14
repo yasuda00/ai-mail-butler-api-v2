@@ -3,7 +3,7 @@ import { once } from 'node:events';
 import test from 'node:test';
 import express from 'express';
 
-process.env.DATABASE_URL = 'postgresql://local:unused@127.0.0.1:1/not_used';
+process.env.DATABASE_URL = 'postgresql://local:***@127.0.0.1:1/not_used';
 process.env.BETTER_AUTH_URL = 'http://localhost:3000';
 process.env.BETTER_AUTH_SECRET = 'local-test-only-not-a-real-auth-secret';
 process.env.GOOGLE_CLIENT_ID = 'local-test';
@@ -181,17 +181,7 @@ test('verified Gmail callback saves the link and returns JSON without forwarding
   delegate.count = async () => 0;
   const transaction = prisma.$transaction;
   t.after(() => { prisma.$transaction = transaction; });
-  let granted = false;
-  prisma.$transaction = async run => run({ gmailConnection: delegate, user: {
-    updateMany: async ({ where, data }) => {
-      assert.deepEqual(where, { id: 'local-user', gmailAgentOptOut: false, gmailAgentEnabled: false });
-      assert.equal(saved, true, 'grant follows verified link persistence');
-      assert.equal(data.gmailAgentEnabled, true);
-      assert.match(data.gmailAgentRevision, /^[0-9a-f-]{36}$/);
-      granted = true;
-      return { count: 1 };
-    },
-  } });
+  prisma.$transaction = async run => run({ gmailConnection: delegate });
   let saved = false;
   delegate.updateMany = async ({ where, data }) => {
     assert.equal(where.id, 'test-row');
@@ -227,7 +217,6 @@ test('verified Gmail callback saves the link and returns JSON without forwarding
   });
   assert.equal(saved, true);
   assert.equal(response.status, 200);
-  assert.equal(granted, true);
   assert.equal(response.headers.get('location'), null);
   assert.deepEqual(await response.json(), { linked: true });
   assert.equal(response.headers.get('referrer-policy'), 'no-referrer');

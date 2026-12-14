@@ -34,7 +34,7 @@ test('Mastra loads the multi-mailbox tools with current grant and no individual 
   const context = new RequestContext([['userId', caller.userId]]);
   const ids = [work.accountId, personal.accountId];
   const noIO = () => assert.fail('Loading tools must not access Gmail');
-  grantGmailTools(context, caller, { ids, activeIds: ids, assertCurrent: async () => {}, onAttachment: noIO, revision: 'revision', signal: AbortSignal.timeout(1000) });
+  grantGmailTools(context, caller, { ids, activeIds: ids, assertCurrent: async () => {}, onAttachment: noIO, signal: AbortSignal.timeout(1000) });
   const tools = await gmailToolsForRequest(context);
   assert.ok(!tools.send_message.requireApproval);
   assert.ok(tools.search_threads);

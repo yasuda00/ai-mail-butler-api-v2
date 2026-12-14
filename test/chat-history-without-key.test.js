@@ -3,8 +3,8 @@ import { randomUUID } from 'node:crypto';
 import test from 'node:test';
 
 Object.assign(process.env, {
-  DATABASE_URL: 'postgresql://local:local@127.0.0.1:1/not_used',
-  MASTRA_DATABASE_URL: 'postgresql://local:local@127.0.0.1:1/not_used',
+  DATABASE_URL: 'postgresql://local:***@127.0.0.1:1/not_used',
+  MASTRA_DATABASE_URL: 'postgresql://local:***@127.0.0.1:1/not_used',
   BETTER_AUTH_URL: 'http://localhost:3000',
   BETTER_AUTH_SECRET: 'local-history-no-key-check-32-characters',
 });
@@ -56,15 +56,15 @@ test('owned history remains readable without a key; inference still requires one
 
   const sessionDelegate = prisma.session;
   const findSession = sessionDelegate.findUnique;
-  sessionDelegate.findUnique = async () => ({ userId: caller.userId, expiresAt: new Date('2099-01-01'), user: { gmailAgentEnabled: false, gmailAgentRevision: 'changed' } });
+  sessionDelegate.findUnique = async () => ({ userId: caller.userId, expiresAt: new Date('2099-01-01'), user: {} });
   t.after(() => { sessionDelegate.findUnique = findSession; });
-  row.metadata[historyBindingKey] = chatHistoryBinding(caller.userId, { ids: ['disconnected-account'], revision: 'old-grant' });
+  row.metadata[historyBindingKey] = chatHistoryBinding(caller.userId, { ids: ['disconnected-account'] });
   await getChatHistory({ query: {}, params: { threadId } }, res);
   assert.equal(Object.hasOwn(res.body, 'emailState'), false);
   assert.equal(res.body.messages[0].parts[0].text, 'Saved answer remains readable.');
   assert.equal(recalls, 2);
 
-  sessionDelegate.findUnique = async () => ({ userId: caller.userId, expiresAt: new Date('2099-01-01'), user: { gmailAgentEnabled: true, gmailAgentRevision: 'current-grant' } });
+  sessionDelegate.findUnique = async () => ({ userId: caller.userId, expiresAt: new Date('2099-01-01'), user: {} });
   const connections = prisma.gmailConnection;
   const findConnections = connections.findMany;
   connections.findMany = async () => [];

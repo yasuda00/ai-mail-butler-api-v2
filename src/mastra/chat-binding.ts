@@ -7,13 +7,14 @@ const bindingSchema = z.strictObject({
   userId: z.string().min(1),
   gmailConnectionIds: z.array(connectionId).refine(ids => new Set(ids).size === ids.length),
   mailboxScope: z.strictObject({ pinned: connectionId.nullable() }).nullable(),
-  grantRevision: z.string().min(1).nullable(),
+  // Compatibility only: old transcripts retain this field; it no longer grants authority.
+  grantRevision: z.string().min(1).nullable().optional(),
 }).refine(binding => binding.mailboxScope === null
-  ? binding.gmailConnectionIds.length === 0 && binding.grantRevision === null
-  : binding.gmailConnectionIds.length > 0 && binding.grantRevision !== null
+  ? binding.gmailConnectionIds.length === 0
+  : binding.gmailConnectionIds.length > 0
     && (binding.mailboxScope.pinned === null || (binding.gmailConnectionIds.length === 1 && binding.gmailConnectionIds[0] === binding.mailboxScope.pinned)));
 export type ChatHistoryBinding = z.infer<typeof bindingSchema>;
-export type ChatEmailState = 'available' | 'disconnected' | 'access-required' | 'mismatch' | 'checking' | 'unavailable';
+export type ChatEmailState = 'available' | 'disconnected' | 'mismatch' | 'checking' | 'unavailable';
 // Account IDs, never display addresses, define conversation authority.
 export function scopedEmailState(ids: string[], accounts: { accountId: string | null; state: string }[], configured: boolean): ChatEmailState {
   const connected = accounts.filter(account => account.state === 'connected');
@@ -33,7 +34,7 @@ export function parseHistoryBinding(metadata: Record<string, unknown> | undefine
   return parsed.data;
 }
 export function assertBindingAuthorized(stored: ChatHistoryBinding, current: ChatHistoryBinding) {
-  if (stored.userId !== current.userId || stored.grantRevision !== current.grantRevision
+  if (stored.userId !== current.userId
     || stored.mailboxScope?.pinned !== current.mailboxScope?.pinned
     || (stored.mailboxScope === null) !== (current.mailboxScope === null)
     || !stored.gmailConnectionIds.every(id => current.gmailConnectionIds.includes(id))) throw historyChanged();
@@ -41,6 +42,6 @@ export function assertBindingAuthorized(stored: ChatHistoryBinding, current: Cha
 export function authorizedThreadScope(stored: ChatHistoryBinding, current: ChatHistoryBinding, explicitlyPinned: boolean) {
   // Adding the first mailbox must not upgrade a non-Gmail conversation.
   assertBindingAuthorized(stored, stored.mailboxScope === null && !explicitlyPinned
-    ? { userId: current.userId, gmailConnectionIds: [], mailboxScope: null, grantRevision: null } : current);
+    ? { userId: current.userId, gmailConnectionIds: [], mailboxScope: null } : current);
   return [...stored.gmailConnectionIds];
 }

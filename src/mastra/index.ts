@@ -79,10 +79,13 @@ export async function chatWithMailButler(caller: Caller, input: Parameters<typeo
 }
 
 async function chatWithMailButlerUnlocked(caller: Caller, input: Parameters<typeof chatOptions>[1] & { message: string }) {
+  const { assertChatSession } = await import('../integrations/chat-session.ts');
+  await assertChatSession(caller);
   const options = chatOptions(caller, input);
   const binding = chatHistoryBinding(caller.userId);
   await assertHistoryAccess(options.memory, binding, true, { [publicThreadKey]: input.threadId });
-  return withChatRecallGuard(async () => { await assertHistoryAccess(options.memory, binding); }, () => mailButler.generate(input.message, { ...options, inputProcessors: [chatTokenLimiter, historyGuard(options.memory, binding)] }));
+  const assertCurrent = async () => { await assertChatSession(caller); await assertHistoryAccess(options.memory, binding); };
+  return withChatRecallGuard(assertCurrent, () => mailButler.generate(input.message, { ...options, inputProcessors: [chatTokenLimiter, historyGuard(options.memory, binding, assertCurrent)] }));
 }
 
 export async function assertHistoryAccess({ thread, resource }: { thread: string; resource: string }, binding: ChatHistoryBinding, prepare = false, metadata: Record<string, unknown> = {}) {
@@ -117,9 +120,9 @@ function historyGuard(memory: { thread: string; resource: string }, binding: Cha
   };
 }
 
-export function chatHistoryBinding(userId: string, access?: Pick<ChatAccess, 'ids' | 'revision' | 'pinned'>): ChatHistoryBinding {
+export function chatHistoryBinding(userId: string, access?: Pick<ChatAccess, 'ids' | 'pinned'>): ChatHistoryBinding {
   return { userId, gmailConnectionIds: access ? [...access.ids] : [],
-    mailboxScope: access ? { pinned: access.pinned ?? null } : null, grantRevision: access?.revision ?? null };
+    mailboxScope: access ? { pinned: access.pinned ?? null } : null };
 }
 export async function mailboxChatOptions(caller: Caller, threadId: string, route: Awaited<ReturnType<typeof chatRoute>>, abortSignal: AbortSignal, access?: ChatAccess, firstMessage?: string, historyBinding?: ChatHistoryBinding, assertRecall?: () => Promise<void>) {
   const { requestContext, memory } = chatOptions(caller, { threadId, ...route });

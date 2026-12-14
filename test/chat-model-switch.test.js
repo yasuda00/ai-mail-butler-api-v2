@@ -9,7 +9,7 @@ const { storageThreadId } = await import('../dist/routes/chat-history-shape.js')
 
 test('first mailbox addition preserves zero-mailbox thread without granting tools', () => {
   const stored = chatHistoryBinding('owner');
-  const current = chatHistoryBinding('owner', { ids: ['first'], revision: 'grant' });
+  const current = chatHistoryBinding('owner', { ids: ['first'] });
   assert.deepEqual(authorizedThreadScope(stored, current, false), []);
   assert.throws(() => authorizedThreadScope(stored, { ...current, userId: 'foreign' }, false), { code: 'chat_history_route_changed' });
   assert.throws(() => authorizedThreadScope(stored, current, true), { code: 'chat_history_route_changed' });
@@ -22,12 +22,12 @@ test('same stored thread survives model switch; extra connections never expand t
   const caller = { userId: 'owner', sessionId: 'session' };
   const threadId = crypto.randomUUID();
   const memory = { thread: storageThreadId(caller.userId, threadId), resource: caller.userId };
-  const original = chatHistoryBinding(caller.userId, { ids: ['account'], revision: 'grant' });
+  const original = chatHistoryBinding(caller.userId, { ids: ['account'] });
   const row = { id: memory.thread, resourceId: caller.userId, metadata: { [historyBindingKey]: original } };
   t.mock.method(storage, 'getStore', async () => ({ getThreadById: async () => row }));
   t.mock.method(storage.pool, 'query', async () => ({ rows: [] }));
   let validRoute = true;
-  const access = () => ({ ids: ['account', 'added'], activeIds: ['account', 'added'], revision: 'grant', signal: AbortSignal.timeout(10000),
+  const access = () => ({ ids: ['account', 'added'], activeIds: ['account', 'added'], signal: AbortSignal.timeout(10000),
     assertCurrent: async () => { if (!validRoute) throw new Error('route changed'); }, onAttachment: async () => {} });
   for (const modelId of ['model-one', 'model-two']) {
     const grant = access();
@@ -54,17 +54,17 @@ test('disconnected conversation keeps saved binding without granting mailbox too
   t.mock.method(storage.pool, 'query', async () => ({ rows: [] }));
   const caller = { userId: 'disconnected-owner', sessionId: 'session' };
   const threadId = crypto.randomUUID();
-  const binding = chatHistoryBinding(caller.userId, { ids: ['original-account'], revision: 'saved-grant' });
+  const binding = chatHistoryBinding(caller.userId, { ids: ['original-account'] });
   const row = { id: storageThreadId(caller.userId, threadId), resourceId: caller.userId, metadata: { [historyBindingKey]: binding } };
   t.mock.method(storage, 'getStore', async () => ({ getThreadById: async () => row }));
-  let granted = true;
-  const assertRecall = async () => { if (!granted) throw new Error('grant revoked'); };
+  let sessionCurrent = true;
+  const assertRecall = async () => { if (!sessionCurrent) throw new Error('session revoked'); };
   const route = { modelId: 'example/model', openRouterApiKey: 'unused', endpoint: 'unused', async assertCurrent() {} };
   const options = await mailboxChatOptions(caller, threadId, route, new AbortController().signal, undefined, 'Discuss saved reply', binding, assertRecall);
   assert.equal(options.memory.thread, row.id);
   assert.deepEqual(row.metadata[historyBindingKey], binding);
   await options.inputProcessors[1].processLLMRequest({ abort: message => { throw new Error(message); } });
-  granted = false;
+  sessionCurrent = false;
   await assert.rejects(options.inputProcessors[1].processLLMRequest({ abort: message => { throw new Error(message); } }), /Chat access changed/);
 });
 

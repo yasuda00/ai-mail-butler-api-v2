@@ -4,7 +4,6 @@ import { fromNodeHeaders } from 'better-auth/node';
 import { z } from 'zod';
 import { auth } from '../models/auth.ts';
 import { IntegrationError } from '../integrations/errors.ts';
-import { agentAccessInput, agentAccessStatus, setAgentAccess } from '../integrations/gmail-agent-access.ts';
 import { connect, disconnect, finishLink, gmailAccountId, gmailAccounts, gmailStatus, mailbox } from '../integrations/gmail-connection.ts';
 import { bounded, operations, parseOperation } from '../integrations/mailbox-operations.ts';
 import { supportsOperation } from '../integrations/composio-gmail.ts';
@@ -86,8 +85,6 @@ export function mountIntegrationRoutes(app: Express, origin: string) {
     const { model, endpoint } = requireData(selection, req.body);
     return selectModel(c.userId, model, endpoint);
   }));
-  api.get('/gmail/agent-access', send(c => agentAccessStatus(c.userId)));
-  api.put('/gmail/agent-access', send((c, req) => setAgentAccess(c.userId, requireData(agentAccessInput, req.body).enabled)));
   api.get('/gmail', send(c => gmailStatus(c.userId)));
   api.get('/gmail/accounts', send(c => gmailAccounts(c.userId)));
   api.post('/gmail/connect', send(c => connect(c.userId, c.sessionId)));

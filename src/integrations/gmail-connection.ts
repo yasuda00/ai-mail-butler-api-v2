@@ -145,7 +145,6 @@ export async function conversationEmailStatus(userId: string, ids: string[], gua
     return { state, activeIds: state === 'available' ? [...ids] : [] };
   } catch (error) {
     await guard?.();
-    if (error instanceof IntegrationError && error.code === 'gmail_agent_access_denied') throw error;
     return { state: 'unavailable', activeIds: [] };
   }
 }
@@ -202,9 +201,6 @@ export async function finishLink(userId: string, sessionId: string, sessionUri: 
   await prisma.$transaction(async tx => {
     const result = await tx.gmailConnection.updateMany({ where: { ...where, id: row.id, pendingState: row.pendingState, pendingId: row.pendingId, pendingExpiresAt: { gt: new Date() } }, data: { accountId: row.pendingId, ...emptyPending } });
     if (!result.count) throw new IntegrationError(409, 'gmail_link_expired', 'The Gmail link expired, was cancelled, or was already used.');
-    // A verified link grants access by default, but never overrides a saved explicit opt-out.
-    await tx.user.updateMany({ where: { id: userId, gmailAgentOptOut: false, gmailAgentEnabled: false },
-      data: { gmailAgentEnabled: true, gmailAgentRevision: randomUUID() } });
   });
 }
 

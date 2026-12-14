@@ -21,9 +21,6 @@ model User {
   accounts      Account[]
   openRouter    OpenRouterSetting?
   gmail         GmailConnection[]
-  gmailAgentEnabled Boolean @default(false)
-  gmailAgentOptOut Boolean @default(false)
-  gmailAgentRevision String @default(dbgenerated("(gen_random_uuid())::text"))
 
   @@map("user")
 }
