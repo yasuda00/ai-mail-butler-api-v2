@@ -4,16 +4,7 @@ import test from 'node:test';
 Object.assign(process.env, { DATABASE_URL: 'postgresql://local:***@127.0.0.1:1/not_used', MASTRA_DATABASE_URL: 'postgresql://local:***@127.0.0.1:1/not_used', BETTER_AUTH_URL: 'http://localhost:3000', BETTER_AUTH_SECRET: 'local-binding-check-secret-32-characters' });
 const { mastra, mailboxChatOptions, assertHistoryAccess, chatHistoryBinding } = await import('../dist/mastra/index.js');
 const { historyBindingKey } = await import('../dist/mastra/chat-binding.js');
-const { authorizedThreadScope } = await import('../dist/mastra/chat-binding.js');
 const { storageThreadId } = await import('../dist/routes/chat-history-shape.js');
-
-test('first mailbox addition preserves zero-mailbox thread without granting tools', () => {
-  const stored = chatHistoryBinding('owner');
-  const current = chatHistoryBinding('owner', { ids: ['first'] });
-  assert.deepEqual(authorizedThreadScope(stored, current, false), []);
-  assert.throws(() => authorizedThreadScope(stored, { ...current, userId: 'foreign' }, false), { code: 'chat_history_route_changed' });
-  assert.throws(() => authorizedThreadScope(stored, current, true), { code: 'chat_history_route_changed' });
-});
 
 test('same stored thread survives model switch; extra connections never expand tools; legacy fails closed', async t => {
   t.mock.method(globalThis, 'fetch', () => assert.fail('No provider calls allowed'));

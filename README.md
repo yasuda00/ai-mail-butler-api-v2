@@ -60,7 +60,7 @@ All routes below are under `/api/mail-butler`. Use the Better Auth session cooki
 | `GET /gmail/operations` | List supported Gmail operations and their input schemas. |
 | `POST /gmail/operations` | Send `{ "accountId": "…", "name": "…", "args": { … } }`. Reads return data directly; writes return a review pinned to that account. You can omit `accountId` only when exactly one mailbox is linked. |
 | `POST /gmail/reviews/:id` | Submit `{ "approve": true }` (or `false`) for a direct Gmail review. |
-| `POST /chat` | Send `{ "threadId": "<UUID>", "message": "…" }` to use linked Gmail accounts without a picker when Gmail chat is enabled. Send `accountId` to restrict a chat to one linked mailbox, or `accountId: null` for chat without Gmail. |
+| `POST /chat` | Send `{ "threadId": "<UUID>", "message": "…" }` to use verified Gmail accounts without a picker, including in a chat started before linking. Send `accountId` to pin an unbound chat to one linked mailbox, or `accountId: null` for a turn without live Gmail. |
 | `POST /chat/resume` | Retired: valid old decisions return `409 chat_review_stale`; never dispatch. |
 | `GET /chat/threads` | List authenticated user's threads, with public UUIDs and safe display fields. |
 | `GET /chat/threads/:threadId` | Read privacy-shaped history; `pending` is always `null`. Public UUID only. Both reads accept `page=0&perPage=30`. See [history API contract and live acceptance](docs/chat-history.md). |

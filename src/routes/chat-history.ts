@@ -3,8 +3,8 @@ import { z } from 'zod';
 import type { Caller } from '../integrations/mailbox-review.ts';
 import { IntegrationError } from '../integrations/errors.ts';
 
-import { assertChatStorage, assertHistoryAccess, mastra, withChatThreadLock } from '../mastra/index.ts';
-import { parseHistoryBinding } from '../mastra/chat-binding.ts';
+import { assertChatStorage, mastra, withChatThreadLock } from '../mastra/index.ts';
+import { assertBindingAuthorized, historyChanged, parseHistoryBinding } from '../mastra/chat-binding.ts';
 import { recoverChatDecision } from './chat.ts';
 import { ChatMemory } from '../mastra/agents/mail-butler.ts';
 import { messageDisplay, parseHistoryPage, storageThreadId, threadDisplay } from './chat-history-shape.ts';
@@ -53,15 +53,17 @@ export async function getChatHistory(req: Request, res: Response) {
   const thread = await memory.getThreadById({ threadId: storedId, resourceId: caller.userId });
   if (!thread || thread.resourceId !== caller.userId) throw new IntegrationError(404, 'chat_not_found', 'Conversation not found.');
   const binding = parseHistoryBinding(thread.metadata, caller.userId);
-  const assertCurrent = async () => {
-    // Transcript display requires ownership, not live Gmail access.
-    await assertHistoryAccess({ thread: storedId, resource: caller.userId }, binding);
-  };
-  await assertCurrent();
   const result = await memory.recall({ ...page, threadId: storedId, resourceId: caller.userId, hideSignals: true, orderBy: { field: 'createdAt', direction: 'ASC' } });
   const pending = await recoverChatDecision();
-  await assertCurrent();
-  res.json({ thread: { ...threadDisplay(thread, caller.userId), threadId, canResume: true },
+  const current = await memory.getThreadById({ threadId: storedId, resourceId: caller.userId });
+  if (!current || current.resourceId !== caller.userId) throw historyChanged();
+  const currentBinding = parseHistoryBinding(current.metadata, caller.userId);
+  // An owned transcript stays readable if its first mailbox is attached during this read.
+  if (binding.mailboxScope) {
+    if (binding.gmailConnectionIds.length !== currentBinding.gmailConnectionIds.length) throw historyChanged();
+    assertBindingAuthorized(currentBinding, binding);
+  }
+  res.json({ thread: { ...threadDisplay(current, caller.userId), threadId, canResume: true },
     messages: result.messages.filter(m => m.resourceId === caller.userId && m.threadId === storedId).map(messageDisplay).filter(m => m !== null),
     pending, page: result.page, perPage: result.perPage, total: result.total, hasMore: result.hasMore });
 }

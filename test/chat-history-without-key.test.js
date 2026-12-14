@@ -28,18 +28,17 @@ test('owned history remains readable without a key; inference still requires one
   const binding = chatHistoryBinding(caller.userId);
   const row = { id: storedId, resourceId: caller.userId, title: 'Saved conversation',
     metadata: { [publicThreadKey]: threadId, [historyBindingKey]: binding }, createdAt: new Date(), updatedAt: new Date() };
-  const storage = mastra.getStorage();
   const memory = await mastra.getAgent('mailButler').getMemory();
-  t.mock.method(storage, 'init', async () => {});
   let authorizationReads = 0;
-  t.mock.method(storage, 'getStore', async () => ({ getThreadById: async () => { authorizationReads++; return row; } }));
-  t.mock.method(memory, 'getThreadById', async () => row);
+  t.mock.method(memory, 'getThreadById', async () => { authorizationReads++; return row; });
   let recalls = 0;
+  let duringRecall = () => {};
   t.mock.method(memory, 'recall', async input => {
     recalls++;
     assert.equal(input.threadId, storedId);
     assert.equal(input.resourceId, caller.userId);
     assert.equal(input.hideSignals, true);
+    duringRecall();
     return { messages: [{ id: 'saved-answer', threadId: storedId, resourceId: caller.userId, role: 'assistant', createdAt: new Date(),
       content: { format: 2, parts: [{ type: 'text', text: 'Saved answer remains readable.' }] } }], page: input.page, perPage: input.perPage, total: 1, hasMore: false };
   });
@@ -74,11 +73,20 @@ test('owned history remains readable without a key; inference still requires one
   assert.equal(res.body.messages[0].parts[0].text, 'Saved answer remains readable.');
   assert.equal(recalls, 3);
 
+  row.metadata[historyBindingKey] = binding;
+  duringRecall = () => { row.metadata[historyBindingKey] = chatHistoryBinding(caller.userId, { ids: ['first'] }); };
+  await getChatHistory({ query: {}, params: { threadId } }, res);
+  assert.equal(res.body.messages[0].parts[0].text, 'Saved answer remains readable.');
+
+  duringRecall = () => { row.metadata[historyBindingKey] = chatHistoryBinding(caller.userId, { ids: ['replacement'] }); };
+  await assert.rejects(getChatHistory({ query: {}, params: { threadId } }, res), { code: 'chat_history_route_changed' });
+  assert.equal(recalls, 5);
+
   row.resourceId = 'foreign-owner';
   await assert.rejects(getChatHistory({ query: {}, params: { threadId } }, res), { code: 'chat_not_found' });
-  assert.equal(recalls, 3);
+  assert.equal(recalls, 5);
   row.resourceId = caller.userId;
   row.metadata[historyBindingKey] = { ...binding, userId: 'foreign-owner' };
   await assert.rejects(getChatHistory({ query: {}, params: { threadId } }, res), { code: 'chat_history_route_changed' });
-  assert.equal(recalls, 3);
+  assert.equal(recalls, 5);
 });

@@ -39,9 +39,3 @@ export function assertBindingAuthorized(stored: ChatHistoryBinding, current: Cha
     || (stored.mailboxScope === null) !== (current.mailboxScope === null)
     || !stored.gmailConnectionIds.every(id => current.gmailConnectionIds.includes(id))) throw historyChanged();
 }
-export function authorizedThreadScope(stored: ChatHistoryBinding, current: ChatHistoryBinding, explicitlyPinned: boolean) {
-  // Adding the first mailbox must not upgrade a non-Gmail conversation.
-  assertBindingAuthorized(stored, stored.mailboxScope === null && !explicitlyPinned
-    ? { userId: current.userId, gmailConnectionIds: [], mailboxScope: null } : current);
-  return [...stored.gmailConnectionIds];
-}
