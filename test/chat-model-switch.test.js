@@ -6,7 +6,7 @@ const { mastra, mailboxChatOptions, assertHistoryAccess, chatHistoryBinding } = 
 const { historyBindingKey } = await import('../dist/mastra/chat-binding.js');
 const { storageThreadId } = await import('../dist/routes/chat-history-shape.js');
 
-test('same stored thread survives model switch; extra connections never expand tools; legacy fails closed', async t => {
+test('same thread survives model switch with current links and unchanged provenance; legacy fails closed', async t => {
   t.mock.method(globalThis, 'fetch', () => assert.fail('No provider calls allowed'));
   const storage = mastra.getStorage();
   t.mock.method(storage, 'init', async () => {});
@@ -22,11 +22,11 @@ test('same stored thread survives model switch; extra connections never expand t
     assertCurrent: async () => { if (!validRoute) throw new Error('route changed'); }, onAttachment: async () => {} });
   for (const modelId of ['model-one', 'model-two']) {
     const grant = access();
-    const options = await mailboxChatOptions(caller, threadId, { modelId, openRouterApiKey: 'unused', endpoint: 'unused', assertCurrent: grant.assertCurrent }, grant.signal, grant);
+    const options = await mailboxChatOptions(caller, threadId, { modelId, openRouterApiKey: 'unused', endpoint: 'unused', assertCurrent: grant.assertCurrent }, grant.signal, grant, undefined, original);
     assert.equal(options.requestContext.get('modelId'), modelId);
     assert.equal(options.memory.thread, memory.thread);
-    assert.deepEqual(grant.ids, ['account']);
-    assert.deepEqual(grant.activeIds, ['account']);
+    assert.deepEqual(grant.ids, ['account', 'added']);
+    assert.deepEqual(grant.activeIds, ['account', 'added']);
     assert.deepEqual(row.metadata[historyBindingKey], original);
     await options.inputProcessors[1].processLLMRequest({ abort: message => { throw new Error(message); } });
     validRoute = false;

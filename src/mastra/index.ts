@@ -127,14 +127,11 @@ export function chatHistoryBinding(userId: string, access?: Pick<ChatAccess, 'id
 export async function mailboxChatOptions(caller: Caller, threadId: string, route: Awaited<ReturnType<typeof chatRoute>>, abortSignal: AbortSignal, access?: ChatAccess, firstMessage?: string, historyBinding?: ChatHistoryBinding, assertInference?: () => Promise<void>) {
   const { requestContext, memory } = chatOptions(caller, { threadId, ...route });
   const binding = historyBinding ?? chatHistoryBinding(caller.userId, access);
-  const stored = await assertHistoryAccess(memory, binding, true, {
+  await assertHistoryAccess(memory, binding, true, {
     [publicThreadKey]: threadId,
     ...(firstMessage === undefined ? {} : { [firstTitleMessageKey]: titleMessage(firstMessage) }),
   });
-  if (access) {
-    access.ids = [...stored.gmailConnectionIds];
-    access.activeIds = access.activeIds.filter(id => access.ids.includes(id));
-  }
+
   await access?.assertCurrent();
   if (access) grantGmailTools(requestContext, caller, access);
   return {

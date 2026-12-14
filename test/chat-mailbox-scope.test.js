@@ -13,17 +13,22 @@ function targets(name, input, roster = linked) {
   return selectChatTargets(name, args, target, roster);
 }
 
-test('an unscoped first search covers linked mailboxes; a follow-up or page stays with its source', () => {
-  assert.deepEqual(targets('search_threads', {}), linked);
+test('search requires a mailbox or explicit all; follow-ups stay with their source', () => {
+  assert.throws(() => targets('search_threads', {}), { code: 'gmail_account_required' });
+  assert.throws(() => targets('search_threads', {}, [personal]), { code: 'gmail_account_required' });
+  assert.deepEqual(targets('search_threads', { mailbox: 'all' }), linked);
+  assert.deepEqual(targets('search_threads', { mailbox: personal.email }), [personal]);
   assert.deepEqual(targets('get_thread', { threadId: 'thread', mailbox: personal.accountId }), [personal]);
   assert.deepEqual(targets('search_threads', { pageToken: 'next', mailbox: 'WORK@example.test' }), [work]);
   assert.throws(() => targets('search_threads', { pageToken: 'next' }), { code: 'gmail_account_required' });
+  assert.throws(() => targets('search_threads', { pageToken: 'next', mailbox: 'all' }), { code: 'gmail_account_required' });
   assert.throws(() => targets('search_threads', { mailbox: 'ca_foreign' }), { code: 'gmail_account_required' });
 });
 
 test('a write cannot fan out or infer a default sender when several mailboxes are linked', () => {
   const input = { messageId: 'message' };
   assert.throws(() => targets('trash_message', input), { code: 'gmail_account_required' });
+  assert.throws(() => targets('trash_message', { ...input, mailbox: 'all' }), { code: 'gmail_account_required' });
   assert.throws(() => targets('trash_message', { ...input, mailbox: work.email }, [work, { ...personal, email: work.email }]), { code: 'gmail_account_required' });
   assert.deepEqual(targets('trash_message', { ...input, mailbox: work.email }), [work]);
   assert.deepEqual(targets('trash_message', input, [personal]), [personal]);

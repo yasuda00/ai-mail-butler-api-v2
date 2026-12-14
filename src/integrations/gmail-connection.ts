@@ -126,7 +126,7 @@ export async function gmailAccounts(userId: string, guard?: () => Promise<void>)
 }
 
 export async function conversationEmailStatus(userId: string, scope: string[] | undefined, guard: () => Promise<void>): Promise<{
-  state: ChatEmailState; activeIds: string[]; profiles: Map<string, string>;
+  state: ChatEmailState; activeIds: string[]; profiles: Map<string, string>; partial?: boolean;
 }> {
   await guard();
   const profiles = new Map<string, string>();
@@ -139,16 +139,17 @@ export async function conversationEmailStatus(userId: string, scope: string[] | 
       accountId: row.accountId, ...await connectionStatus(cfg, row, guard),
     })));
     await guard();
-    const state = scopedEmailState(ids, statuses, true);
     for (const account of statuses) {
       if (account.accountId && account.state === 'connected' && 'email' in account && typeof account.email === 'string') {
         profiles.set(account.accountId, account.email);
       }
     }
-    return { state, activeIds: state === 'available' ? [...ids] : [], profiles };
+    const activeIds = [...profiles.keys()];
+    const partial = activeIds.length < ids.length;
+    return { state: activeIds.length ? 'available' : scopedEmailState(ids, statuses, true), activeIds, profiles, partial };
   } catch {
     await guard();
-    return { state: 'unavailable', activeIds: [], profiles };
+    return { state: 'unavailable', activeIds: [], profiles: new Map() };
   }
 }
 

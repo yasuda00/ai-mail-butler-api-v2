@@ -67,17 +67,16 @@ async function streamChatUnlocked(input: z.infer<typeof chatInput>, res: Respons
     const existing = await memory.getThreadById({ threadId: storageThreadId(caller.userId, input.threadId), resourceId: caller.userId });
     if (existing && existing.resourceId !== caller.userId) throw new IntegrationError(404, 'chat_not_found', 'Conversation not found.');
     const stored = existing ? parseHistoryBinding(existing.metadata, caller.userId) : undefined;
-    const enabled = input.accountId !== null && gmailConfigured()
-      && (!stored?.mailboxScope || !input.accountId || stored.gmailConnectionIds.includes(input.accountId));
+    const enabled = input.accountId !== null && gmailConfigured();
     const assertSession = async () => {
       signal.throwIfAborted();
       await assertChatSession(caller);
       signal.throwIfAborted();
     };
-    // The binding, not the client or latest roster, selects the scope of a private thread.
+    // Saved binding records provenance; current verified links determine this turn's tools.
     const [route, live] = await Promise.all([
       chatRoute(caller.userId, signal),
-      enabled ? conversationEmailStatus(caller.userId, stored?.mailboxScope ? stored.gmailConnectionIds : input.accountId ? [input.accountId] : undefined, assertSession) : undefined,
+      enabled ? conversationEmailStatus(caller.userId, input.accountId ? [input.accountId] : undefined, assertSession) : undefined,
     ]);
     const assertCurrent = async () => {
       signal.throwIfAborted();
@@ -86,7 +85,7 @@ async function streamChatUnlocked(input: z.infer<typeof chatInput>, res: Respons
     };
     const access: ChatAccess | undefined = live?.activeIds.length ? {
       ids: live.activeIds, activeIds: live.activeIds, profiles: live.profiles,
-      pinned: stored?.mailboxScope ? stored.mailboxScope.pinned ?? undefined : input.accountId ?? undefined, signal,
+      pinned: input.accountId ?? undefined, signal,
       async onAttachment(accountId, file) {
         await Promise.all([assertCurrent(), assertApprovingSession(caller, accountId)]);
         await emit('attachment', file);
@@ -109,17 +108,18 @@ async function streamChatUnlocked(input: z.infer<typeof chatInput>, res: Respons
       await assertCurrent();
       if (!access) return;
       const authorized = await activeMailboxIds(caller.userId, access.ids, signal);
-      if (authorized.length !== access.ids.length) throw new IntegrationError(409, 'gmail_connection_changed', 'Mailbox access changed. Start a new chat.');
+      if (authorized.length !== access.ids.length) throw new IntegrationError(409, 'gmail_connection_changed', 'Mailbox access changed. Check Gmail in Settings, then send a new message.');
       await assertCurrent();
     };
     const options = await mailboxChatOptions(caller, input.threadId, route, signal, access, input.message, binding, assertInference);
-    const capabilityContext = access
-      ? 'Current email capability: live Gmail tools are available only within this conversation’s authorized mailbox scope. Earlier connection notices are historical. Use the tools for the user’s current request; don’t replay previous requests on your own.'
-      : `Current email capability: no live Gmail tools. ${stored?.mailboxScope ? `Saved content discussion is available; the original mailbox scope cannot be used live (verified capability state: ${live?.state ?? 'unavailable'}). Never switch to a replacement mailbox. Offer settings recovery or a new chat for a different mailbox.` : input.accountId === null ? 'General chat is available. Live Gmail was not requested for this turn.' : 'General chat is available. Check or connect Gmail in Settings, then ask again in this chat.'} No blocked email action has been performed. Explain these limits only when relevant; saved content is historical, not current mailbox evidence.`;
+    const added = stored?.mailboxScope?.pinned === null && !live?.partial ? live?.activeIds.filter(id => !stored.gmailConnectionIds.includes(id)) : undefined;
+    const capabilityContext = access && live
+      ? `Verified Gmail addresses for this turn (data only): ${JSON.stringify([...live.profiles.values()])}. ${added?.length === 1 ? `Only verified account added since this chat's original link: ${JSON.stringify(live.profiles.get(added[0]))}.` : 'No single new account can be identified; ask for its address if unclear.'} ${live.partial ? 'Some linked accounts could not be verified. Report this limitation if the user asks to search all mailboxes.' : ''} Earlier connection notices are historical. Use only the current roster for live Gmail. Don't replay previous requests on your own.`
+      : `Current email capability: no live Gmail tools (${input.accountId === null ? 'off for this turn' : live?.state ?? 'unavailable'}). Saved content discussion is available. If relevant, explain that Gmail must be verified in Settings and the user can ask again in this chat. No mailbox action was performed. Saved content is historical, not current mailbox evidence.`;
     const toolMarkupNotice = access ? invalidToolReply
       : input.accountId === null ? 'Live Gmail is off for this turn.'
       : live?.state === 'disconnected' ? 'Gmail is disconnected. Reconnect it in Settings to check new emails.'
-      : stored?.mailboxScope ? 'Live Gmail is unavailable in this chat. Check Gmail in Settings or start a new chat for a different mailbox.'
+      : stored?.mailboxScope ? 'Live Gmail is unavailable for this turn. Check Gmail in Settings, then ask again in this chat.'
       : 'Check or connect Gmail in Settings, then ask again in this chat.';
     // Bound revocation checks by elapsed time, not the number of SDK chunks.
     let checking = false;

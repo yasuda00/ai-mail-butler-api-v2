@@ -25,15 +25,19 @@ export function parseChatOperation(name: string, input: unknown) {
 
 export function selectChatTargets(name: string, args: Record<string, unknown>, target: string | undefined, roster: MailboxTarget[]) {
   if (target) {
-    const matches = roster.filter(m => m.accountId === target || m.email?.toLowerCase() === target.toLowerCase());
+    if (target === 'all' && name === 'search_threads' && !args.pageToken && roster.length) return roster;
+    const matches = target === 'all' ? [] : roster.filter(m => m.accountId === target || m.email?.toLowerCase() === target.toLowerCase());
     if (matches.length === 1) return matches;
-  } else if (roster.length === 1 || (name === 'search_threads' && !args.pageToken)) return roster;
+  } else if (name !== 'search_threads' && roster.length === 1) return roster;
   throw new IntegrationError(409, 'gmail_account_required', 'Specify one verified Gmail mailbox for this operation.');
 }
 
 function chatSchema(access: ChatAccess, name: string, schema: z.ZodType<Record<string, unknown>>) {
   if (!(schema instanceof z.ZodObject)) return schema;
-  return schema.safeExtend({ mailbox: z.string().min(1).max(320).optional().describe(access.ids.length === 1 ? 'Optional address of the linked mailbox' : name === 'search_threads' ? 'Omit for an all-mailbox search without a page token' : 'Required when multiple mailboxes are linked') });
+  const mailbox = z.string().min(1).max(320);
+  return schema.safeExtend({ mailbox: name === 'search_threads' && !access.pinned
+    ? mailbox.describe('Verified Gmail address or source account ID. Use "all" only for an explicitly requested first-page search across all mailboxes.')
+    : mailbox.optional().describe('Verified Gmail address or source account ID; required when the mailbox is ambiguous.') });
 }
 const grants = new WeakMap<object, Caller & { access?: ChatAccess }>();
 const grantKey = 'mail-butler:gmail-grant';
@@ -61,7 +65,7 @@ export async function gmailToolsForRequest<T>(requestContext: RequestContext<T>)
 function chatTools(caller: Caller, access: ChatAccess) {
   return Object.fromEntries(Object.entries(operations).filter(([name]) => supportsOperation(name)).map(([name, op]) => [name, createTool({
     id: name,
-    description: access.ids.length <= 1 ? op.description : `${op.description} ${name === 'search_threads' ? 'Omit mailbox to search all linked mailboxes on the first page.' : 'Provide the source mailbox accountId from a prior result or the address the user named.'}`,
+    description: op.description,
     inputSchema: chatSchema(access, name, op.schema),
     execute: async (input, context) => {
       const { args, target, name: operation } = parseChatOperation(name, input);
@@ -76,7 +80,7 @@ function chatTools(caller: Caller, access: ChatAccess) {
           ? profiles.get(accountId) : await mailboxProfile(caller.userId, accountId, access.assertCurrent),
       })));
       await access.assertCurrent();
-      const targets = selectChatTargets(name, args, target, roster);
+      const targets = selectChatTargets(name, args, target ?? access.pinned, roster);
       if (op.write) {
         const source = targets[0];
         if (!source?.email) throw new IntegrationError(409, 'gmail_sender_unverified', 'Could not verify the source mailbox.');

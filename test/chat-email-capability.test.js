@@ -21,7 +21,7 @@ const { saveKey } = await import('../dist/integrations/openrouter.js');
 const { prisma } = await import('../dist/models/prisma.js');
 
 // Authorization seam only: no mailbox actions, live providers, secrets or database.
-test('chat recognizes the first verified Gmail link without changing an already-bound mailbox scope', async t => {
+test('the same saved chat sees newly verified Gmail links without changing stored provenance', async t => {
   const caller = { userId: 'capability-owner', sessionId: 'session' };
   const threadId = randomUUID();
   const binding = { ...chatHistoryBinding(caller.userId, { ids: ['original'] }), grantRevision: 'obsolete-grant' };
@@ -29,6 +29,10 @@ test('chat recognizes the first verified Gmail link without changing an already-
     metadata: { [historyBindingKey]: binding } };
   const originalMetadata = structuredClone(row.metadata);
   let links = [], sessionOwner = caller.userId, routeRow, providerActive = false;
+  const probedMailboxes = [];
+  const unavailable = new Set();
+  const addresses = { first: 'first@example.test', additional: 'new@example.test' };
+
   let modelCalls = 0, recallCalls = 0, keyReads = 0;
   let ownershipReads = 0, profileReads = 0, completions = 0, sessionReads = 0;
   let completion;
@@ -54,14 +58,19 @@ test('chat recognizes the first verified Gmail link without changing an already-
         ownershipReads++;
         return Response.json({ total_pages: 1, items: links.map(id => ({ id,
           toolkit: { slug: 'gmail' }, auth_config: { id: 'fixture-config', is_composio_managed: false, is_disabled: false },
-          status: providerActive ? 'ACTIVE' : 'INACTIVE', status_reason: null, is_disabled: false, created_at: '', updated_at: '',
+          status: providerActive && !unavailable.has(id) ? 'ACTIVE' : 'INACTIVE', status_reason: null, is_disabled: false, created_at: '', updated_at: '',
         })) });
       }
-      if (url.pathname.endsWith('/tool_router/session')) return Response.json({ session_id: 'fixture-session', config: {}, mcp: { type: 'http', url: 'https://backend.composio.dev/mock' } });
+      if (url.pathname.endsWith('/tool_router/session')) {
+        const [id] = (await new Request(input, init).json()).connected_accounts.gmail;
+        probedMailboxes.push(id);
+        return Response.json({ session_id: `fixture-session-${id}`, config: {}, mcp: { type: 'http', url: 'https://backend.composio.dev/mock' } });
+      }
       assert.match(url.pathname, /\/execute$/);
       assert.equal((await new Request(input, init).json()).tool_slug, 'GMAIL_GET_PROFILE', 'No mailbox actions may be replayed');
       profileReads++;
-      return Response.json({ result_type: 'completed', data: { emailAddress: 'fixture@example.test' }, error: null, log_id: 'fixture-profile' });
+      const profileAccount = url.pathname.split('/').at(-2).replace('fixture-session-', '');
+      return Response.json({ result_type: 'completed', data: { emailAddress: addresses[profileAccount] ?? 'fixture@example.test' }, error: null, log_id: 'fixture-profile' });
     }
     assert.equal(url.origin, 'https://openrouter.ai');
     switch (url.pathname) {
@@ -123,7 +132,7 @@ test('chat recognizes the first verified Gmail link without changing an already-
   row.metadata[historyBindingKey] = chatHistoryBinding(caller.userId);
   assert.equal((await send()).at(-1).type, 'done');
   assert.equal(lastOptions.memory.options.workingMemory.enabled, false);
-  assert.match(lastOptions.context[0].content, /General chat is available/);
+  assert.match(lastOptions.context[0].content, /Saved content discussion is available/);
   const beforeForeign = modelCalls;
   row.resourceId = 'foreign';
   await assert.rejects(send(), { code: 'chat_not_found' });
@@ -157,7 +166,7 @@ test('chat recognizes the first verified Gmail link without changing an already-
     const events = [...modelText.map(content => ({ delta: { content }, finish_reason: null })), { delta: {}, finish_reason: 'stop' }];
     return new Response(events.map(choice => `data: ${JSON.stringify({ id: 'fixture', model: 'example/model', created: 0, object: 'chat.completion.chunk', choices: [{ index: 0, ...choice }] })}\n\n`).join(''), { headers: { 'Content-Type': 'text/event-stream' } });
   };
-  const notice = 'Live Gmail is unavailable in this chat. Check Gmail in Settings or start a new chat for a different mailbox.';
+  const notice = 'Live Gmail is unavailable for this turn. Check Gmail in Settings, then ask again in this chat.';
   const result = await send('Check my second latest email');
   assert.ok(!modelRequest.tools?.length);
   assert.deepEqual(result, [{ type: 'text', text: notice }, { type: 'done', truncated: false }]);
@@ -220,11 +229,24 @@ test('chat recognizes the first verified Gmail link without changing an already-
   assert.ok(split <= single + 4, `database checks must not scale with token chunks (${single} vs ${split})`);
 
   links = ['additional', 'first'];
-  await request('Continue with Gmail', {}, true, 'The first mailbox is still available.');
+  probedMailboxes.length = 0;
+  await request('Check my new Gmail only', {}, true, 'The newly linked mailbox is available.');
+  assert.deepEqual(probedMailboxes.sort(), ['additional', 'first']);
+  const currentContext = modelRequest.messages.filter(m => m.role === 'system').map(m => m.content).join('\n');
+  assert.match(currentContext, /new@example\.test/);
+  assert.match(currentContext, /only verified account added since this chat's original link: "new@example\.test"/i);
+  assert.match(currentContext, /first@example\.test/);
+  assert.match(JSON.stringify(modelRequest.messages), /Gmail search is now available/);
   assert.deepEqual((await storedGeneral()).metadata, boundMetadata);
+  unavailable.add('first');
+  await request('Check new@example.test even if the first mailbox is unverified', {}, true, 'Still available.');
+  unavailable.clear();
   links = ['additional'];
-  await request('Try again with the replacement linked', {}, false, 'The original mailbox is unavailable.');
+  await request('Check new@example.test after unlinking the first mailbox', {}, true, 'Available in this chat.');
   assert.deepEqual((await storedGeneral()).metadata, boundMetadata);
+  await getChatHistory({ query: {}, params: general }, history);
+  assert.equal(history.body.thread.threadId, generalId);
+  assert.ok(history.body.messages.some(message => message.parts[0].text === 'Gmail search is now available.'));
 
   // Hold the stream open past the deadline without contacting either provider.
   const deadline = new AbortController();
