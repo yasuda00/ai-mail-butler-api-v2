@@ -125,27 +125,30 @@ export async function gmailAccounts(userId: string, guard?: () => Promise<void>)
   return { configured: true, accounts, pending: pending ? (await connectionStatus(cfg, pending)).state : null };
 }
 
-export async function linkedMailboxIds(userId: string) {
-  const rows = await connections.findMany({ where: { userId, accountId: { not: null }, revoking: false }, select: { accountId: true }, orderBy: { accountId: 'asc' } });
-  return rows.flatMap(row => row.accountId ? [row.accountId] : []);
-}
-
-export async function conversationEmailStatus(userId: string, ids: string[], guard?: () => Promise<void>): Promise<{ state: ChatEmailState; activeIds: string[] }> {
-  await guard?.();
+export async function conversationEmailStatus(userId: string, scope: string[] | undefined, guard: () => Promise<void>): Promise<{
+  state: ChatEmailState; activeIds: string[]; profiles: Map<string, string>;
+}> {
+  await guard();
+  const profiles = new Map<string, string>();
   try {
-    // No local link means no live authority, even when integration is unconfigured.
-    if (!(await linkedMailboxIds(userId)).length) {
-      const rows = await connections.findMany({ where: { userId }, select: { revoking: true, pendingExpiresAt: true } });
-      await guard?.();
-      return { state: rows.some(row => row.revoking || (row.pendingExpiresAt && row.pendingExpiresAt > new Date())) ? 'checking' : 'disconnected', activeIds: [] };
+    const cfg = config();
+    const rows = await connections.findMany({ where: { userId }, orderBy: { accountId: 'asc' } });
+    const linked = rows.flatMap(row => row.accountId && !row.revoking ? [row.accountId] : []);
+    const ids = scope ?? linked;
+    const statuses = await Promise.all(rows.filter(row => !row.accountId || row.revoking || ids.includes(row.accountId)).map(async row => ({
+      accountId: row.accountId, ...await connectionStatus(cfg, row, guard),
+    })));
+    await guard();
+    const state = scopedEmailState(ids, statuses, true);
+    for (const account of statuses) {
+      if (account.accountId && account.state === 'connected' && 'email' in account && typeof account.email === 'string') {
+        profiles.set(account.accountId, account.email);
+      }
     }
-    const status = await gmailAccounts(userId, guard);
-    await guard?.();
-    const state = scopedEmailState(ids, [...status.accounts, ...(status.pending === 'link_pending' ? [{ accountId: null, state: status.pending }] : [])], status.configured);
-    return { state, activeIds: state === 'available' ? [...ids] : [] };
-  } catch (error) {
-    await guard?.();
-    return { state: 'unavailable', activeIds: [] };
+    return { state, activeIds: state === 'available' ? [...ids] : [], profiles };
+  } catch {
+    await guard();
+    return { state: 'unavailable', activeIds: [], profiles };
   }
 }
 
@@ -295,13 +298,14 @@ export async function mailboxProfile(userId: string, accountId: string, guard?: 
   return status.state === 'connected' && 'email' in status && typeof status.email === 'string' ? status.email : undefined;
 }
 
-export async function activeMailboxIds(userId: string, ids: string[]) {
+export async function activeMailboxIds(userId: string, ids: string[], signal: AbortSignal) {
   const cfg = config();
+  const request = { signal: AbortSignal.any([signal, timeout().signal]) };
   const remaining = new Set(ids);
   const active = new Set<string>();
   let cursor: string | undefined;
   for (let page = 0; page < 10; page++) {
-    const result = await cfg.client.connectedAccounts.list({ userIds: [identity(userId)], toolkitSlugs: [cfg.toolkit], authConfigIds: [cfg.authConfig], accountType: 'PRIVATE', cursor }, timeout());
+    const result = await cfg.client.connectedAccounts.list({ userIds: [identity(userId)], toolkitSlugs: [cfg.toolkit], authConfigIds: [cfg.authConfig], accountType: 'PRIVATE', cursor }, request);
     for (const item of result.items) {
       if (item.authConfig.id !== cfg.authConfig || item.toolkit.slug.toLowerCase() !== cfg.toolkit || !remaining.delete(item.id)) continue;
       if (item.status === 'ACTIVE' && !item.isDisabled) active.add(item.id);

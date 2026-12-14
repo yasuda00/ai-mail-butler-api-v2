@@ -10,6 +10,7 @@ import type { Caller } from '../../integrations/mailbox-review.ts';
 export type ChatAccess = {
   ids: string[];
   activeIds: string[];
+  profiles?: ReadonlyMap<string, string>;
   pinned?: string;
   assertCurrent: () => Promise<void>;
   onAttachment: (accountId: string, file: Record<string, unknown>) => Promise<void>;
@@ -68,8 +69,11 @@ function chatTools(caller: Caller, access: ChatAccess) {
       await access.assertCurrent();
       const { mailbox, mailboxProfile } = await import('../../integrations/gmail-connection.ts');
       const { assertApprovingSession, executeGrantedWrite } = await import('../../integrations/mailbox-review.ts');
+      // Reuse the turn's display addresses only when the address does not select the mailbox.
+      const profiles = !op.write && (!target || access.ids.includes(target)) ? access.profiles : undefined;
       const roster = await Promise.all(access.ids.map(async accountId => ({ accountId,
-        email: access.activeIds.includes(accountId) ? await mailboxProfile(caller.userId, accountId, access.assertCurrent) : undefined,
+        email: !access.activeIds.includes(accountId) ? undefined : profiles
+          ? profiles.get(accountId) : await mailboxProfile(caller.userId, accountId, access.assertCurrent),
       })));
       await access.assertCurrent();
       const targets = selectChatTargets(name, args, target, roster);
@@ -91,7 +95,6 @@ function chatTools(caller: Caller, access: ChatAccess) {
           const account = await mailbox(caller.userId, source.accountId, access.assertCurrent);
           const assertCurrent = async () => {
             await access.assertCurrent();
-            const { assertApprovingSession } = await import('../../integrations/mailbox-review.ts');
             await assertApprovingSession(caller, source.accountId);
           };
           const result = await account.execute(name, args, assertCurrent);

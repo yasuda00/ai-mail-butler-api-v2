@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { IntegrationError } from '../integrations/errors.ts';
 import { parseHistoryBinding } from '../mastra/chat-binding.ts';
-import { displayChatTitle } from '../mastra/chat-title.ts';
+import { displayChatTitle, fallbackChatTitle, firstTitleMessageKey } from '../mastra/chat-title.ts';
 import { invalidToolReply, toolMarkupFilter } from '../mastra/tool-markup.ts';
 
 export const publicThreadKey = 'mailButlerPublicThreadId';
@@ -22,7 +22,9 @@ export function threadDisplay(thread: { id: string; resourceId: string; title?: 
   const threadId = parsed.success && storageThreadId(userId, parsed.data) === thread.id ? parsed.data : null;
   let canResume = false;
   try { parseHistoryBinding(thread.metadata, userId); canResume = threadId !== null; } catch { /* Old bindings require a new chat. */ }
-  return { threadId, title: displayChatTitle(thread.title), createdAt: thread.createdAt, updatedAt: thread.updatedAt, canResume };
+  const seed = thread.metadata?.[firstTitleMessageKey];
+  const title = thread.title?.trim() || typeof seed !== 'string' ? displayChatTitle(thread.title) : displayChatTitle(fallbackChatTitle(seed));
+  return { threadId, title, createdAt: thread.createdAt, updatedAt: thread.updatedAt, canResume };
 }
 
 // This boundary deliberately drops reasoning, signals, files, tools, metadata and provider payloads.

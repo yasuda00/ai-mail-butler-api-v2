@@ -124,11 +124,9 @@ export function chatHistoryBinding(userId: string, access?: Pick<ChatAccess, 'id
   return { userId, gmailConnectionIds: access ? [...access.ids] : [],
     mailboxScope: access ? { pinned: access.pinned ?? null } : null };
 }
-export async function mailboxChatOptions(caller: Caller, threadId: string, route: Awaited<ReturnType<typeof chatRoute>>, abortSignal: AbortSignal, access?: ChatAccess, firstMessage?: string, historyBinding?: ChatHistoryBinding, assertRecall?: () => Promise<void>) {
+export async function mailboxChatOptions(caller: Caller, threadId: string, route: Awaited<ReturnType<typeof chatRoute>>, abortSignal: AbortSignal, access?: ChatAccess, firstMessage?: string, historyBinding?: ChatHistoryBinding, assertInference?: () => Promise<void>) {
   const { requestContext, memory } = chatOptions(caller, { threadId, ...route });
   const binding = historyBinding ?? chatHistoryBinding(caller.userId, access);
-  await assertRecall?.();
-  await access?.assertCurrent();
   const stored = await assertHistoryAccess(memory, binding, true, {
     [publicThreadKey]: threadId,
     ...(firstMessage === undefined ? {} : { [firstTitleMessageKey]: titleMessage(firstMessage) }),
@@ -151,7 +149,7 @@ export async function mailboxChatOptions(caller: Caller, threadId: string, route
     providerOptions: { openrouter: { provider: {
       only: [route.endpoint], allow_fallbacks: false, require_parameters: true, data_collection: 'deny', zdr: true,
     } } },
-    inputProcessors: [chatTokenLimiter, historyGuard(memory, binding, assertRecall ?? access?.assertCurrent ?? route.assertCurrent)],
+    inputProcessors: [chatTokenLimiter, historyGuard(memory, binding, assertInference ?? access?.assertCurrent ?? route.assertCurrent)],
   };
 }
 
