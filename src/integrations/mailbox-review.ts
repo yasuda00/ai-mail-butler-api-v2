@@ -26,16 +26,14 @@ export async function assertApprovingSession({ userId, sessionId }: Caller, acco
   }
 }
 const lifetime = 5 * 60_000;
-const reviews = new Map<string, Caller & { accountId: string; expiresAt: number; name: Operation; payload: string; basisHash: string; inline: boolean }>();
+const reviews = new Map<string, Caller & { accountId: string; expiresAt: number; name: Operation; payload: string; basisHash: string }>();
+type WriteGuard = { assertCurrent: () => Promise<void>; signal: AbortSignal };
 const digest = (value: string) => createHash('sha256').update(value).digest('hex');
 function sweep() { for (const [id, item] of reviews) if (item.expiresAt <= Date.now()) reviews.delete(id); }
 const timer = setInterval(sweep, 30_000);
 timer.unref();
 export function clearReviews(userId: string, accountId: string) {
   for (const [id, item] of reviews) if (item.userId === userId && item.accountId === accountId) reviews.delete(id);
-}
-export function closeInlineReview(id: string) {
-  if (reviews.get(id)?.inline) reviews.delete(id);
 }
 
 async function reviewBasis(name: Operation, args: Record<string, unknown>, exec: Execute): Promise<Record<string, unknown>> {
@@ -100,7 +98,7 @@ async function approvalBasis(caller: Caller, account: Awaited<ReturnType<typeof 
   return { ...basis, sender, attachments };
 }
 
-export async function propose(caller: Caller, account: Awaited<ReturnType<typeof mailbox>>, name: Operation, args: Record<string, unknown>, inline = false) {
+export async function propose(caller: Caller, account: Awaited<ReturnType<typeof mailbox>>, name: Operation, args: Record<string, unknown>) {
   sweep();
   if (reviews.size >= 500 || [...reviews.values()].filter(item => item.userId === caller.userId).length >= 5) {
     throw new IntegrationError(429, 'gmail_review_limit', 'Resolve existing reviews or wait for them to expire.');
@@ -108,18 +106,14 @@ export async function propose(caller: Caller, account: Awaited<ReturnType<typeof
   const basis = await approvalBasis(caller, account, name, args);
   const id = randomUUID();
   const expiresAt = Date.now() + lifetime;
-  reviews.set(id, { ...caller, accountId: account.accountId, expiresAt, name, payload: JSON.stringify(args), basisHash: digest(JSON.stringify(basis)), inline });
+  reviews.set(id, { ...caller, accountId: account.accountId, expiresAt, name, payload: JSON.stringify(args), basisHash: digest(JSON.stringify(basis)) });
   return { id, accountId: account.accountId, name, args, basis, expiresAt };
 }
 
-export async function decide(caller: Caller, id: string, approve: boolean, expected?: Operation, write?: {
-  assertCurrent: () => Promise<void>;
-  signal: AbortSignal;
-  onDispatch: () => void;
-}) {
+export async function decide(caller: Caller, id: string, approve: boolean) {
   sweep();
   const item = reviews.get(id);
-  if (!item || item.inline !== Boolean(write) || item.userId !== caller.userId || item.sessionId !== caller.sessionId || (expected && item.name !== expected)) {
+  if (!item || item.userId !== caller.userId || item.sessionId !== caller.sessionId) {
     throw new IntegrationError(409, 'gmail_review_expired', 'This review has expired, was used, or belongs to another session.');
   }
   reviews.delete(id);
@@ -131,13 +125,12 @@ export async function decide(caller: Caller, id: string, approve: boolean, expec
   if (item.basisHash !== digest(JSON.stringify(basis)) || item.expiresAt <= Date.now()) {
     throw new IntegrationError(409, 'gmail_review_stale', 'The review is stale. Inspect the current content and request a new review.');
   }
-  return performWrite(caller, account, item.name, args, basis, { signal: write?.signal ?? AbortSignal.timeout(lifetime), onDispatch: () => write?.onDispatch(), async assertCurrent() {
-    await write?.assertCurrent();
+  return performWrite(caller, account, item.name, args, basis, { signal: AbortSignal.timeout(lifetime), async assertCurrent() {
     if (item.expiresAt <= Date.now()) throw new IntegrationError(409, 'gmail_review_stale', 'The review expired. Request a new review.');
   } });
 }
 
-export async function executeGrantedWrite(caller: Caller, account: Awaited<ReturnType<typeof mailbox>>, name: Operation, args: Record<string, unknown>, write: { assertCurrent: () => Promise<void>; signal: AbortSignal; onDispatch: () => void }) {
+export async function executeGrantedWrite(caller: Caller, account: Awaited<ReturnType<typeof mailbox>>, name: Operation, args: Record<string, unknown>, write: WriteGuard) {
   await write.assertCurrent();
   await assertApprovingSession(caller, account.accountId);
   const basis = await approvalBasis(caller, account, name, args, write.assertCurrent);
@@ -145,15 +138,13 @@ export async function executeGrantedWrite(caller: Caller, account: Awaited<Retur
   return performWrite(caller, account, name, args, basis, write);
 }
 
-async function performWrite(caller: Caller, account: Awaited<ReturnType<typeof mailbox>>, name: Operation, args: Record<string, unknown>, basis: Record<string, unknown>, write?: { assertCurrent: () => Promise<void>; signal: AbortSignal; onDispatch: () => void }) {
+async function performWrite(caller: Caller, account: Awaited<ReturnType<typeof mailbox>>, name: Operation, args: Record<string, unknown>, basis: Record<string, unknown>, write: WriteGuard) {
   let dispatched = false;
   try {
     const result = await account.execute(name, args, async () => {
-      await write?.assertCurrent();
+      await write.assertCurrent();
       await assertApprovingSession(caller, account.accountId);
-      write?.signal.throwIfAborted();
-
-      write?.onDispatch();
+      write.signal.throwIfAborted();
       dispatched = true;
     });
     const accepted = ['send_message', 'reply_to_thread', 'forward', 'create_draft', 'update_draft'].includes(name) && typeof result.id === 'string' && /^[A-Za-z0-9_-]{1,160}$/.test(result.id);

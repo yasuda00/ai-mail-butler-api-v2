@@ -46,7 +46,3 @@ export function messageDisplay(message: { id: string; role: string; createdAt: D
   if (!visible.trim()) return null;
   return { id: message.id, role: message.role, createdAt: message.createdAt, parts: [{ type: 'text' as const, text: visible }] };
 }
-
-export function pausedEvent(id: string, card: { kind: 'write' | 'consent'; name: string; accountId?: string; details: unknown; expiresAt: number }) {
-  return { type: 'paused' as const, id, ...card };
-}

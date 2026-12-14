@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import test from 'node:test';
-import { messageDisplay, parseHistoryPage, pausedEvent, publicThreadKey, storageThreadId, threadDisplay } from '../dist/routes/chat-history-shape.js';
+import { messageDisplay, parseHistoryPage, publicThreadKey, storageThreadId, threadDisplay } from '../dist/routes/chat-history-shape.js';
 import { scopedEmailState } from '../dist/mastra/chat-binding.js';
 
 test('conversation authority requires exact verified IDs, not mailbox labels or local links', () => {
@@ -57,10 +57,6 @@ test('history hides legacy tool markup in assistant replies without altering use
     assert.equal(messageDisplay({ ...row, role: 'assistant' }).parts[0].text, 'The reply contained an invalid tool request instead of an answer.');
     assert.equal(messageDisplay({ ...row, role: 'user' }).parts[0].text, raw);
   }
-});
-test('paused stream and recovery share exact card serialization', () => {
-  const card = { kind: 'consent', name: 'operation', details: { message: 'Review this request.' }, expiresAt: Date.now() + 1000 };
-  assert.deepEqual(pausedEvent('decision', card), { type: 'paused', id: 'decision', ...card });
 });
 
 test('history routes resource-scope list and deny foreign or missing threads before route/network access', async t => {

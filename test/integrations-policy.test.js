@@ -12,7 +12,7 @@ process.env.GOOGLE_CLIENT_SECRET = 'local-test';
 const { gmailStatus, gmailAccounts, mailbox, disconnect, localGmailEnabled, gmailConfigured } = await import('../dist/integrations/gmail-connection.js');
 const { gmailData } = await import('../dist/integrations/composio-gmail.js');
 const { providerHttpStatus } = await import('../dist/integrations/errors.js');
-const { assertApprovingSession, closeInlineReview, propose } = await import('../dist/integrations/mailbox-review.js');
+const { assertApprovingSession, clearReviews, decide, propose } = await import('../dist/integrations/mailbox-review.js');
 const { prisma } = await import('../dist/models/prisma.js');
 const { mountIntegrationRoutes } = await import('../dist/routes/integrations.js');
 
@@ -49,16 +49,16 @@ test('write authorization requires a current session owned by the approving user
   await assert.rejects(check(), { status: 401 });
 });
 
-test('closed inline proposals do not count toward the per-user review limit', async () => {
+test('declined manual proposals do not count toward the per-user review limit', async t => {
   const caller = { userId: 'review-user', sessionId: 'review-session' };
   const account = { accountId: 'test-account', execute: () => assert.fail('No provider calls in this check') };
-  const open = () => propose(caller, account, 'trash_message', { messageId: 'test-target' }, true);
+  t.after(() => clearReviews(caller.userId, account.accountId));
+  const open = () => propose(caller, account, 'trash_message', { messageId: 'test-target' });
   const pending = [];
   for (let i = 0; i < 5; i++) pending.push(await open());
   await assert.rejects(open(), { status: 429 });
-  closeInlineReview(pending[0].id);
-  pending.push(await open());
-  for (const review of pending) closeInlineReview(review.id);
+  assert.deepEqual(await decide(caller, pending[0].id, false), { state: 'denied' });
+  await open();
 });
 
 test('provider diagnostics extract only a numeric HTTP error status from SDK wrappers', () => {

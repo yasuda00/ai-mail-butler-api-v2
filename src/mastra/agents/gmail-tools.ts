@@ -97,7 +97,7 @@ function chatTools(caller: Caller, access: ChatAccess) {
           await assertApprovingSession(caller, source.accountId);
         };
         const account = await mailbox(caller.userId, source.accountId, assertCurrent);
-        const result = await executeGrantedWrite(caller, account, operation, args, { assertCurrent, signal: access.signal, onDispatch() {} });
+        const result = await executeGrantedWrite(caller, account, operation, args, { assertCurrent, signal: access.signal });
         await access.assertCurrent();
         return { ...result, accountId: source.accountId };
       }

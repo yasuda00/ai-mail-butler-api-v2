@@ -21,7 +21,6 @@ const liveRuns = new Map<AbortController, { userId: string; ids: string[] }>();
 export function clearChatReviews(userId: string, accountId: string) {
   for (const [controller, run] of liveRuns) if (run.userId === userId && run.ids.includes(accountId)) controller.abort();
 }
-export async function recoverChatDecision(..._args: unknown[]) { return null; }
 export async function resumeChat(req: Request, _res: Response) {
   const input = z.strictObject({ threadId: z.uuid(), id: z.uuid(), approve: z.boolean() }).safeParse(req.body);
   if (!input.success) throw new IntegrationError(400, 'invalid_input', 'Invalid chat decision.');

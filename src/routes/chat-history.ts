@@ -5,7 +5,6 @@ import { IntegrationError } from '../integrations/errors.ts';
 
 import { assertChatStorage, mastra, withChatThreadLock } from '../mastra/index.ts';
 import { assertBindingAuthorized, historyChanged, parseHistoryBinding } from '../mastra/chat-binding.ts';
-import { recoverChatDecision } from './chat.ts';
 import { ChatMemory } from '../mastra/agents/mail-butler.ts';
 import { messageDisplay, parseHistoryPage, storageThreadId, threadDisplay } from './chat-history-shape.ts';
 
@@ -54,7 +53,6 @@ export async function getChatHistory(req: Request, res: Response) {
   if (!thread || thread.resourceId !== caller.userId) throw new IntegrationError(404, 'chat_not_found', 'Conversation not found.');
   const binding = parseHistoryBinding(thread.metadata, caller.userId);
   const result = await memory.recall({ ...page, threadId: storedId, resourceId: caller.userId, hideSignals: true, orderBy: { field: 'createdAt', direction: 'ASC' } });
-  const pending = await recoverChatDecision();
   const current = await memory.getThreadById({ threadId: storedId, resourceId: caller.userId });
   if (!current || current.resourceId !== caller.userId) throw historyChanged();
   const currentBinding = parseHistoryBinding(current.metadata, caller.userId);
@@ -65,5 +63,5 @@ export async function getChatHistory(req: Request, res: Response) {
   }
   res.json({ thread: { ...threadDisplay(current, caller.userId), threadId, canResume: true },
     messages: result.messages.filter(m => m.resourceId === caller.userId && m.threadId === storedId).map(messageDisplay).filter(m => m !== null),
-    pending, page: result.page, perPage: result.perPage, total: result.total, hasMore: result.hasMore });
+    pending: null, page: result.page, perPage: result.perPage, total: result.total, hasMore: result.hasMore });
 }
