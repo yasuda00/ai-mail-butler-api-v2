@@ -3,7 +3,7 @@ import { z } from 'zod';
 import type { Caller } from '../integrations/mailbox-review.ts';
 import { IntegrationError } from '../integrations/errors.ts';
 import { activeMailboxIds, linkedMailboxIds } from '../integrations/gmail-connection.ts';
-import { chatRoute } from '../integrations/openrouter.ts';
+
 import { assertChatStorage, assertHistoryAccess, mastra, withChatThreadLock } from '../mastra/index.ts';
 import { historyChanged, parseHistoryBinding } from '../mastra/chat-binding.ts';
 import { gmailChatEnabled, recoverChatDecision } from './chat.ts';
@@ -54,11 +54,9 @@ export async function getChatHistory(req: Request, res: Response) {
   if (!(memory instanceof ChatMemory)) throw new Error('Chat memory is not available.');
   const thread = await memory.getThreadById({ threadId: storedId, resourceId: caller.userId });
   if (!thread || thread.resourceId !== caller.userId) throw new IntegrationError(404, 'chat_not_found', 'Conversation not found.');
-  const signal = AbortSignal.timeout(15_000);
   const binding = parseHistoryBinding(thread.metadata, caller.userId);
-  const route = await chatRoute(caller.userId, signal);
   const assertCurrent = async () => {
-    await route.assertCurrent();
+    // Stored history needs current ownership and mailbox access, not inference credentials.
     if (binding.mailboxScope !== null) {
       await assertAgentAccess(caller, binding.grantRevision!);
       if (!await gmailChatEnabled(caller.userId)) throw historyChanged();
