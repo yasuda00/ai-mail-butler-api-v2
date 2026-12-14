@@ -155,12 +155,10 @@ test('the same saved chat sees newly verified Gmail links without changing store
   const memoryStore = await fixture.getStore('memory');
   await memoryStore.saveThread({ thread: { ...row, createdAt: new Date(), updatedAt: new Date() } });
   mockStore.mock.mockImplementation(domain => fixture.getStore(domain));
-  Object.assign(process.env, { MAIL_BUTLER_GMAIL_ENABLED: 'true', COMPOSIO_API_KEY: 'fixture-key', COMPOSIO_GMAIL_AUTH_CONFIG_ID: 'fixture-config' });
 
-  const preamble = 'Checking both mailboxes now.\n\n';
-  const toolText = [preamble + '<', '\u200B', '｜D', 'SML｜ calls>\n<\u200B｜DSML｜ invoke name="search_threads">',
-    '<\u200B｜DSML｜ parameter name="mailbox" string="true">fixture@example.test<\u200B/｜DSML｜ parameter>',
-    '<\u200B｜DSML｜ parameter name="pageSize" string="false">3<\u200B/｜DSML｜ parameter>'];
+  const toolText = ['<｜D', 'SML｜ca', 'lls>\n<｜DSML｜invoke name="get_thread">',
+    '<｜DSML｜parameter name="threadId">fixture-argument</｜DSML｜parameter>',
+    '</｜DSML｜invoke>\n</｜DSML｜calls>'];
   let modelText = toolText;
   let modelRequest;
   completion = async request => {
@@ -168,14 +166,13 @@ test('the same saved chat sees newly verified Gmail links without changing store
     const events = [...modelText.map(content => ({ delta: { content }, finish_reason: null })), { delta: {}, finish_reason: 'stop' }];
     return new Response(events.map(choice => `data: ${JSON.stringify({ id: 'fixture', model: 'example/model', created: 0, object: 'chat.completion.chunk', choices: [{ index: 0, ...choice }] })}\n\n`).join(''), { headers: { 'Content-Type': 'text/event-stream' } });
   };
-  const notice = 'Gmail is disconnected. Reconnect it in Settings to check new emails.';
-  const result = await send('Check the latest emails in both mailboxes');
+  const notice = 'Live Gmail is unavailable for this turn. Check Gmail in Settings, then ask again in this chat.';
+  const result = await send('Check my second latest email');
   assert.ok(!modelRequest.tools?.length);
-  assert.equal(result.filter(event => event.type === 'text').map(event => event.text).join(''), preamble + notice);
-  assert.deepEqual(result.at(-1), { type: 'done', truncated: false });
+  assert.deepEqual(result, [{ type: 'text', text: notice }, { type: 'done', truncated: false }]);
   const saved = await memoryStore.listMessages({ threadId: row.id, resourceId: caller.userId });
   assert.deepEqual(saved.messages.map(({ role, content }) => [role, content.parts.filter(p => p.type === 'text').map(p => p.text).join('')]), [
-    ['user', 'Check the latest emails in both mailboxes'], ['assistant', preamble + notice],
+    ['user', 'Check my second latest email'], ['assistant', notice],
   ]);
   modelText = ['Here is the saved ', 'summary: 2 < 3', ' and `get_thread` is just a name. ', 'Symbol: <'];
   const followUp = await send('Discuss the saved conversation');
@@ -183,6 +180,7 @@ test('the same saved chat sees newly verified Gmail links without changing store
   assert.equal(followUp.at(-1).type, 'done');
 
   // Continue an owned thread saved before any Gmail link. Exercise real recall and tool exposure.
+  Object.assign(process.env, { MAIL_BUTLER_GMAIL_ENABLED: 'true', COMPOSIO_API_KEY: 'fixture-key', COMPOSIO_GMAIL_AUTH_CONFIG_ID: 'fixture-config' });
   memory.getThreadById.mock.restore();
   const generalId = randomUUID(), general = { threadId: generalId };
   const generalStoredId = storageThreadId(caller.userId, generalId);
