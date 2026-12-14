@@ -2,10 +2,10 @@ import type { Request, Response } from 'express';
 import { z } from 'zod';
 import type { Caller } from '../integrations/mailbox-review.ts';
 import { IntegrationError } from '../integrations/errors.ts';
-import { activeMailboxIds, linkedMailboxIds } from '../integrations/gmail-connection.ts';
+import { linkedMailboxIds } from '../integrations/gmail-connection.ts';
 
 import { assertChatStorage, assertHistoryAccess, mastra, withChatThreadLock } from '../mastra/index.ts';
-import { historyChanged, parseHistoryBinding } from '../mastra/chat-binding.ts';
+import { parseHistoryBinding } from '../mastra/chat-binding.ts';
 import { gmailChatEnabled, recoverChatDecision } from './chat.ts';
 import { assertAgentAccess } from '../integrations/gmail-agent-access.ts';
 import { ChatMemory } from '../mastra/agents/mail-butler.ts';
@@ -56,21 +56,25 @@ export async function getChatHistory(req: Request, res: Response) {
   if (!thread || thread.resourceId !== caller.userId) throw new IntegrationError(404, 'chat_not_found', 'Conversation not found.');
   const binding = parseHistoryBinding(thread.metadata, caller.userId);
   const assertCurrent = async () => {
-    // Stored history needs current ownership and mailbox access, not inference credentials.
-    if (binding.mailboxScope !== null) {
-      await assertAgentAccess(caller, binding.grantRevision!);
-      if (!await gmailChatEnabled(caller.userId)) throw historyChanged();
-      const linked = await linkedMailboxIds(caller.userId);
-      const active = await activeMailboxIds(caller.userId, binding.gmailConnectionIds);
-      if (!binding.gmailConnectionIds.every(id => linked.includes(id) && active.includes(id))) throw historyChanged();
-    }
+    // Transcript display requires ownership, not live Gmail access.
     await assertHistoryAccess({ thread: storedId, resource: caller.userId }, binding);
   };
   await assertCurrent();
   const result = await memory.recall({ ...page, threadId: storedId, resourceId: caller.userId, hideSignals: true, orderBy: { field: 'createdAt', direction: 'ASC' } });
   const pending = await recoverChatDecision();
   await assertCurrent();
+  let emailState: 'available' | 'disconnected' | 'access-required' | null = null;
+  if (binding.mailboxScope !== null) {
+    try {
+      await assertAgentAccess(caller);
+      const linked = await linkedMailboxIds(caller.userId);
+      emailState = await gmailChatEnabled(caller.userId) && binding.gmailConnectionIds.every(id => linked.includes(id)) ? 'available' : 'disconnected';
+    } catch (error) {
+      if (!(error instanceof IntegrationError) || error.code !== 'gmail_agent_access_denied') throw error;
+      emailState = 'access-required';
+    }
+  }
   res.json({ thread: { ...threadDisplay(thread, caller.userId), threadId, canResume: true },
     messages: result.messages.filter(m => m.resourceId === caller.userId && m.threadId === storedId).map(messageDisplay).filter(m => m !== null),
-    pending, page: result.page, perPage: result.perPage, total: result.total, hasMore: result.hasMore });
+    pending, emailState, page: result.page, perPage: result.perPage, total: result.total, hasMore: result.hasMore });
 }

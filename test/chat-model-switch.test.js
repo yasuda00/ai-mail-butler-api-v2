@@ -48,6 +48,26 @@ test('same stored thread survives model switch; extra connections never expand t
   }
 });
 
+test('disconnected conversation keeps saved binding without granting mailbox tools; inference guard remains current', async t => {
+  const storage = mastra.getStorage();
+  t.mock.method(storage, 'init', async () => {});
+  t.mock.method(storage.pool, 'query', async () => ({ rows: [] }));
+  const caller = { userId: 'disconnected-owner', sessionId: 'session' };
+  const threadId = crypto.randomUUID();
+  const binding = chatHistoryBinding(caller.userId, { ids: ['original-account'], revision: 'saved-grant' });
+  const row = { id: storageThreadId(caller.userId, threadId), resourceId: caller.userId, metadata: { [historyBindingKey]: binding } };
+  t.mock.method(storage, 'getStore', async () => ({ getThreadById: async () => row }));
+  let granted = true;
+  const assertRecall = async () => { if (!granted) throw new Error('grant revoked'); };
+  const route = { modelId: 'example/model', openRouterApiKey: 'unused', endpoint: 'unused', async assertCurrent() {} };
+  const options = await mailboxChatOptions(caller, threadId, route, new AbortController().signal, undefined, 'Discuss saved reply', binding, assertRecall);
+  assert.equal(options.memory.thread, row.id);
+  assert.deepEqual(row.metadata[historyBindingKey], binding);
+  await options.inputProcessors[1].processLLMRequest({ abort: message => { throw new Error(message); } });
+  granted = false;
+  await assert.rejects(options.inputProcessors[1].processLLMRequest({ abort: message => { throw new Error(message); } }), /Chat access changed/);
+});
+
 test('thread preparation seeds only sanitized first message without replacing existing metadata or binding', async t => {
   const { firstTitleMessageKey } = await import('../dist/mastra/chat-title.js');
   const storage = mastra.getStorage();

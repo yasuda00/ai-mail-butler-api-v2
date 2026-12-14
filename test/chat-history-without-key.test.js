@@ -54,11 +54,31 @@ test('owned history remains readable without a key; inference still requires one
   await assert.rejects(chatRoute(caller.userId, new AbortController().signal), { code: 'openrouter_key_required' });
   assert.equal(keyReads, 1);
 
+  const sessionDelegate = prisma.session;
+  const findSession = sessionDelegate.findUnique;
+  sessionDelegate.findUnique = async () => ({ userId: caller.userId, expiresAt: new Date('2099-01-01'), user: { gmailAgentEnabled: false, gmailAgentRevision: 'changed' } });
+  t.after(() => { sessionDelegate.findUnique = findSession; });
+  row.metadata[historyBindingKey] = chatHistoryBinding(caller.userId, { ids: ['disconnected-account'], revision: 'old-grant' });
+  await getChatHistory({ query: {}, params: { threadId } }, res);
+  assert.equal(res.body.emailState, 'access-required');
+  assert.equal(res.body.messages[0].parts[0].text, 'Saved answer remains readable.');
+  assert.equal(recalls, 2);
+
+  sessionDelegate.findUnique = async () => ({ userId: caller.userId, expiresAt: new Date('2099-01-01'), user: { gmailAgentEnabled: true, gmailAgentRevision: 'current-grant' } });
+  const connections = prisma.gmailConnection;
+  const findConnections = connections.findMany;
+  connections.findMany = async () => [];
+  t.after(() => { connections.findMany = findConnections; });
+  await getChatHistory({ query: {}, params: { threadId } }, res);
+  assert.equal(res.body.emailState, 'disconnected');
+  assert.equal(res.body.messages[0].parts[0].text, 'Saved answer remains readable.');
+  assert.equal(recalls, 3);
+
   row.resourceId = 'foreign-owner';
   await assert.rejects(getChatHistory({ query: {}, params: { threadId } }, res), { code: 'chat_not_found' });
-  assert.equal(recalls, 1);
+  assert.equal(recalls, 3);
   row.resourceId = caller.userId;
   row.metadata[historyBindingKey] = { ...binding, userId: 'foreign-owner' };
   await assert.rejects(getChatHistory({ query: {}, params: { threadId } }, res), { code: 'chat_history_route_changed' });
-  assert.equal(recalls, 1);
+  assert.equal(recalls, 3);
 });
