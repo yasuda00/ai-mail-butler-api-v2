@@ -80,7 +80,15 @@ function chatTools(caller: Caller, access: ChatAccess) {
           ? profiles.get(accountId) : await mailboxProfile(caller.userId, accountId, access.assertCurrent),
       })));
       await access.assertCurrent();
-      const targets = selectChatTargets(name, args, target ?? access.pinned, roster);
+      let targets: MailboxTarget[];
+      try {
+        targets = selectChatTargets(name, args, target ?? access.pinned, roster);
+      } catch (error) {
+        // A named but disconnected mailbox is a partial read, not a failed turn.
+        if (op.write || !target || target === 'all' || !(error instanceof IntegrationError) || error.code !== 'gmail_account_required') throw error;
+        const unavailable = { mailbox: target, state: 'unavailable' as const, message: 'This mailbox was not checked. Do not retry or substitute another mailbox.' };
+        return name === 'download_attachment' ? unavailable : { results: [unavailable], partial: true };
+      }
       if (op.write) {
         const source = targets[0];
         if (!source?.email) throw new IntegrationError(409, 'gmail_sender_unverified', 'Could not verify the source mailbox.');
