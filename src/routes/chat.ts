@@ -4,7 +4,7 @@ import type { Request, Response } from 'express';
 import { z } from 'zod';
 import { IntegrationError } from '../integrations/errors.ts';
 import { assertApprovingSession, type Caller } from '../integrations/mailbox-review.ts';
-import { activeMailboxIds, gmailAccountId, gmailConfigured, linkedMailboxIds } from '../integrations/gmail-connection.ts';
+import { activeMailboxIds, conversationEmailStatus, gmailAccountId, gmailConfigured, linkedMailboxIds } from '../integrations/gmail-connection.ts';
 import { agentAccessStatus, assertAgentAccess, watchAgentAccess } from '../integrations/gmail-agent-access.ts';
 import type { ChatAccess } from '../mastra/agents/gmail-tools.ts';
 import { chatRoute } from '../integrations/openrouter.ts';
@@ -57,31 +57,37 @@ async function streamChatUnlocked(req: Request, res: Response) {
   }
   try {
     const uploads = attachmentManifests(caller.userId, input.attachmentIds ?? []);
-    const enabled = input.accountId !== null && await gmailChatEnabled(caller.userId);
+    const memory = await agent.getMemory();
+    if (!(memory instanceof ChatMemory)) throw new Error('Chat memory is not available.');
+    const existing = await memory.getThreadById({ threadId: storageThreadId(caller.userId, input.threadId), resourceId: caller.userId });
+    if (existing && existing.resourceId !== caller.userId) throw new IntegrationError(404, 'chat_not_found', 'Conversation not found.');
+    const stored = existing ? parseHistoryBinding(existing.metadata, caller.userId) : undefined;
+    // accountId: null cannot bypass today's grant for saved Gmail content.
+    const enabled = stored?.mailboxScope ? true : input.accountId !== null && await gmailChatEnabled(caller.userId);
     if (input.accountId && !enabled) throw new IntegrationError(403, 'gmail_agent_access_denied', 'Enable Gmail agent access in settings first.');
     const revision = enabled ? await assertAgentAccess(caller) : undefined;
     const route = await chatRoute(caller.userId, signal);
     const assertGrant = async () => {
       signal.throwIfAborted();
-      if (!gmailConfigured() || revision === undefined) throw new IntegrationError(403, 'gmail_agent_access_denied', 'Gmail agent access is unavailable.');
+      if (revision === undefined) throw new IntegrationError(403, 'gmail_agent_access_denied', 'Gmail agent access is unavailable.');
       await assertAgentAccess(caller, revision);
       signal.throwIfAborted();
     };
     if (enabled) await assertGrant();
     const ids = enabled ? await linkedMailboxIds(caller.userId) : [];
-    const memory = await agent.getMemory();
-    if (!(memory instanceof ChatMemory)) throw new Error('Chat memory is not available.');
-    const existing = await memory.getThreadById({ threadId: storageThreadId(caller.userId, input.threadId), resourceId: caller.userId });
-    const stored = existing ? parseHistoryBinding(existing.metadata, caller.userId) : undefined;
-    if (existing && existing.resourceId !== caller.userId) throw new IntegrationError(404, 'chat_not_found', 'Conversation not found.');
-    const disconnected = Boolean(stored?.mailboxScope && !stored.gmailConnectionIds.every(id => ids.includes(id)));
+    const live = enabled ? await conversationEmailStatus(caller.userId, stored?.mailboxScope ? stored.gmailConnectionIds : input.accountId ? [input.accountId] : ids, assertGrant) : undefined;
+    if (stored?.mailboxScope) {
+      if (input.accountId && !stored.gmailConnectionIds.includes(input.accountId)) throw new IntegrationError(409, 'gmail_conversation_mismatch', 'This mailbox does not belong to the saved conversation. Start a new chat.');
+      if (live?.state === 'mismatch') throw new IntegrationError(409, 'gmail_conversation_mismatch', 'A different Gmail connection is active. Start a new chat; this conversation cannot be rebound.');
+    }
+    const disconnected = Boolean(stored?.mailboxScope && (input.accountId === null || live?.state !== 'available'));
     const scope = disconnected ? [] : stored ? authorizedThreadScope(stored, chatHistoryBinding(caller.userId,
       ids.length && revision !== undefined ? { ids, revision: stored.grantRevision ?? revision, pinned: input.accountId ?? stored.mailboxScope?.pinned ?? undefined } : undefined), Boolean(input.accountId))
       : input.accountId ? ids.filter(id => id === input.accountId) : ids;
-    const activeIds = scope.length ? await activeMailboxIds(caller.userId, scope) : [];
-    if (input.accountId && !activeIds.length) throw new IntegrationError(409, 'gmail_connection_required', 'Link an active Gmail mailbox first.');
-    const access: ChatAccess | undefined = scope.length && revision !== undefined ? {
-      ids: scope, activeIds, pinned: input.accountId ?? undefined, revision, signal,
+    const activeIds = live?.state === 'available' ? scope.filter(id => live.activeIds.includes(id)) : [];
+    if (!stored && input.accountId && !activeIds.length) throw new IntegrationError(409, 'gmail_connection_required', 'Link an active Gmail mailbox first.');
+    const access: ChatAccess | undefined = scope.length && activeIds.length === scope.length && revision !== undefined ? {
+      ids: scope, activeIds, pinned: stored?.mailboxScope?.pinned ?? input.accountId ?? undefined, revision, signal,
       async onAttachment(accountId, file) {
         await access!.assertCurrent();
         await assertApprovingSession(caller, accountId);
@@ -99,8 +105,8 @@ async function streamChatUnlocked(req: Request, res: Response) {
         await assertGrant();
       },
     } : undefined;
-    if (access) {
-      // DB checks fence other workers; local updates abort immediately.
+    if (access || stored?.mailboxScope) {
+      // Saved-content-only runs also need cross-worker revocation polling.
       let checking = false;
       poll = setInterval(() => {
         if (checking) return;
@@ -108,16 +114,27 @@ async function streamChatUnlocked(req: Request, res: Response) {
         void assertGrant().catch(() => controller.abort()).finally(() => { checking = false; });
       }, 250);
       poll.unref();
-      await access.assertCurrent();
+      await access?.assertCurrent();
     }
     const binding = stored ?? chatHistoryBinding(caller.userId, access);
     const assertRecall = async () => {
+      signal.throwIfAborted();
       await route.assertCurrent();
       if (binding.mailboxScope !== null) {
         if (revision === undefined) throw new IntegrationError(403, 'gmail_agent_access_denied', 'Enable email access to continue this conversation with AI.');
         await assertAgentAccess(caller, revision);
+        if (!access && stored?.mailboxScope) {
+          const currentIds = await linkedMailboxIds(caller.userId);
+          // Only a link outside the saved scope can turn this run into a mismatch.
+          if (currentIds.some(id => !stored.gmailConnectionIds.includes(id)) &&
+              (await conversationEmailStatus(caller.userId, stored.gmailConnectionIds, assertGrant)).state === 'mismatch') {
+            throw new IntegrationError(409, 'gmail_conversation_mismatch', 'A different Gmail connection is active. Start a new chat; this conversation cannot be rebound.');
+          }
+          await assertGrant();
+        }
       }
       await access?.assertCurrent();
+      signal.throwIfAborted();
     };
     await assertRecall();
     const options = await mailboxChatOptions(caller, input.threadId, route, signal, access, input.message, binding, assertRecall);
@@ -132,7 +149,8 @@ async function streamChatUnlocked(req: Request, res: Response) {
     res.flushHeaders();
     for await (const chunk of stream.fullStream) {
       signal.throwIfAborted();
-      if (binding.mailboxScope !== null) await assertRecall();
+      await route.assertCurrent();
+      if (binding.mailboxScope !== null) await assertGrant();
       switch (chunk.type) {
         case 'text-delta': await emit('text', { text: chunk.payload.text }); break;
         case 'tool-call':
@@ -148,7 +166,7 @@ async function streamChatUnlocked(req: Request, res: Response) {
       }
     }
     signal.throwIfAborted();
-    if (access) await access.assertCurrent();
+    await assertRecall();
     const reason = await stream.finishReason;
     if (reason !== 'stop' && reason !== 'length') throw new Error('Chat did not finish.');
     await persistChatTitle(memory, options.memory, route, signal, async () => {
@@ -159,7 +177,9 @@ async function streamChatUnlocked(req: Request, res: Response) {
   } catch (err) {
     controller.abort();
     if (!res.headersSent) throw err;
-    if (!res.destroyed) res.write(JSON.stringify({ type: 'error', message: 'The reply did not finish. If a Gmail change may have started, check Gmail before retrying. Never assume a cancelled reply cancelled a dispatched change.' }) + '\n');
+    if (!res.destroyed) res.write(JSON.stringify({ type: 'error',
+      ...(err instanceof IntegrationError && ['gmail_conversation_mismatch', 'gmail_agent_access_denied'].includes(err.code) ? { code: err.code } : {}),
+      message: 'The reply did not finish. If a Gmail change may have started, check Gmail before retrying. Never assume a cancelled reply cancelled a dispatched change.' }) + '\n');
   } finally {
     if (poll) clearInterval(poll);
     unwatch();

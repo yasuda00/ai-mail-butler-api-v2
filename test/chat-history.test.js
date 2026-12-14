@@ -2,6 +2,21 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import test from 'node:test';
 import { messageDisplay, parseHistoryPage, pausedEvent, publicThreadKey, storageThreadId, threadDisplay } from '../dist/routes/chat-history-shape.js';
+import { scopedEmailState } from '../dist/mastra/chat-binding.js';
+
+test('conversation authority requires exact verified IDs, not mailbox labels or local links', () => {
+  const account = (accountId, state) => ({ accountId, state, email: 'same@example.test' });
+  assert.equal(scopedEmailState(['saved'], [account('saved', 'connected')], true), 'available');
+  assert.equal(scopedEmailState(['saved'], [account('replacement', 'connected')], true), 'mismatch');
+  assert.equal(scopedEmailState(['saved'], [], true), 'disconnected');
+  assert.equal(scopedEmailState(['saved'], [account('saved', 'reconnect_required')], true), 'disconnected');
+  assert.equal(scopedEmailState(['saved'], [account('saved', 'profile_unverified')], true), 'unavailable');
+  assert.equal(scopedEmailState(['saved'], [account('replacement', 'ownership_unverified')], true), 'unavailable');
+  assert.equal(scopedEmailState(['saved'], [account(null, 'link_pending')], true), 'checking');
+  assert.equal(scopedEmailState(['saved'], [], false), 'unavailable');
+  assert.equal(scopedEmailState(['saved', 'second'], [account('saved', 'connected')], true), 'disconnected');
+  assert.equal(scopedEmailState(['saved'], [account('saved', 'connected'), account('extra', 'connected')], true), 'available');
+});
 
 const threadId = randomUUID();
 test('public UUID mapping verifies owner and never returns an irreversible legacy hash', () => {

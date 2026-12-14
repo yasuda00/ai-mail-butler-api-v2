@@ -7,6 +7,7 @@ import { Prisma } from '../generated/prisma/client.ts';
 import { IntegrationError, providerHttpStatus } from './errors.ts';
 import { gmailCall, gmailData, gmailTools } from './composio-gmail.ts';
 import { analyzeAttachment, attachmentFiles } from './attachments.ts';
+import { scopedEmailState, type ChatEmailState } from '../mastra/chat-binding.ts';
 
 const connections = prisma.gmailConnection;
 const toolkit = 'gmail';
@@ -112,13 +113,14 @@ export async function gmailStatus(userId: string) {
   return rows[0] ? connectionStatus(config(), rows[0]) : { state: 'disconnected' };
 }
 
-export async function gmailAccounts(userId: string) {
+export async function gmailAccounts(userId: string, guard?: () => Promise<void>) {
+  await guard?.();
   if (!gmailConfigured()) return { configured: false, accounts: [], pending: null };
   const cfg = config();
   const rows = await connections.findMany({ where: { userId }, orderBy: { id: 'asc' } });
   const pending = rows.find(row => !row.accountId);
   const accounts = await Promise.all(rows.filter(row => row.accountId !== null).map(async row => ({
-    accountId: row.accountId, ...await connectionStatus(cfg, row),
+    accountId: row.accountId, ...await connectionStatus(cfg, row, guard),
   })));
   return { configured: true, accounts, pending: pending ? (await connectionStatus(cfg, pending)).state : null };
 }
@@ -126,6 +128,26 @@ export async function gmailAccounts(userId: string) {
 export async function linkedMailboxIds(userId: string) {
   const rows = await connections.findMany({ where: { userId, accountId: { not: null }, revoking: false }, select: { accountId: true }, orderBy: { accountId: 'asc' } });
   return rows.flatMap(row => row.accountId ? [row.accountId] : []);
+}
+
+export async function conversationEmailStatus(userId: string, ids: string[], guard?: () => Promise<void>): Promise<{ state: ChatEmailState; activeIds: string[] }> {
+  await guard?.();
+  try {
+    // No local link means no live authority, even when integration is unconfigured.
+    if (!(await linkedMailboxIds(userId)).length) {
+      const rows = await connections.findMany({ where: { userId }, select: { revoking: true, pendingExpiresAt: true } });
+      await guard?.();
+      return { state: rows.some(row => row.revoking || (row.pendingExpiresAt && row.pendingExpiresAt > new Date())) ? 'checking' : 'disconnected', activeIds: [] };
+    }
+    const status = await gmailAccounts(userId, guard);
+    await guard?.();
+    const state = scopedEmailState(ids, [...status.accounts, ...(status.pending === 'link_pending' ? [{ accountId: null, state: status.pending }] : [])], status.configured);
+    return { state, activeIds: state === 'available' ? [...ids] : [] };
+  } catch (error) {
+    await guard?.();
+    if (error instanceof IntegrationError && error.code === 'gmail_agent_access_denied') throw error;
+    return { state: 'unavailable', activeIds: [] };
+  }
 }
 
 export async function connect(userId: string, sessionId: string) {

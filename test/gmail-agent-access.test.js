@@ -80,3 +80,19 @@ test('explicit private binding fences owner, grant and scope but not model; revo
   const memory = new ChatMemory();
   await assert.rejects(withChatRecallGuard(async () => { throw new Error('revoked before recall'); }, () => memory.recall({ threadId: 'private', resourceId: 'owner' })), /revoked before recall/);
 });
+
+test('revocation during in-flight recall discards result before inference', async t => {
+  const { Memory } = await import('@mastra/memory');
+  const { ChatMemory, withChatRecallGuard } = await import('../dist/mastra/agents/mail-butler.js');
+  let current = true;
+  let reads = 0;
+  t.mock.method(Memory.prototype, 'recall', async () => {
+    reads++;
+    current = false;
+    return { messages: [], total: 0, page: 0, perPage: 30, hasMore: false };
+  });
+  await assert.rejects(withChatRecallGuard(async () => {
+    if (!current) throw new Error('revoked during recall');
+  }, () => new ChatMemory().recall({ threadId: 'private', resourceId: 'owner' })), /revoked during recall/);
+  assert.equal(reads, 1);
+});
