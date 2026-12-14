@@ -139,7 +139,8 @@ export async function mailboxChatOptions(caller: Caller, threadId: string, route
   return {
     requestContext,
     // Resource-wide preferences are readable here, but Gmail content must not enter them.
-    memory: access ? { ...memory, options: { workingMemory: { enabled: true as const, agentManaged: false } } } : memory,
+    // Saved-content-only and general runs must not inherit the agent's writable resource memory.
+    memory: { ...memory, options: { workingMemory: { enabled: Boolean(access), agentManaged: false } } },
     abortSignal,
     maxSteps: 4,
     ...(access ? { toolCallConcurrency: 1, eagerToolExecution: false } : {}),

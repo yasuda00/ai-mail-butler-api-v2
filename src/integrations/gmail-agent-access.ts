@@ -11,7 +11,7 @@ export async function agentAccessStatus(userId: string) {
   return { enabled: user.gmailAgentEnabled };
 }
 export async function setAgentAccess(userId: string, enabled: boolean) {
-  const user = await prisma.user.update({ where: { id: userId }, data: { gmailAgentEnabled: enabled, gmailAgentRevision: randomUUID() }, select: { gmailAgentEnabled: true } });
+  const user = await prisma.user.update({ where: { id: userId }, data: { gmailAgentEnabled: enabled, gmailAgentOptOut: !enabled, gmailAgentRevision: randomUUID() }, select: { gmailAgentEnabled: true } });
   // Every update invalidates running grants, including rapid off/on cycles.
   for (const controller of runs.get(userId) ?? []) controller.abort();
   return { enabled: user.gmailAgentEnabled };

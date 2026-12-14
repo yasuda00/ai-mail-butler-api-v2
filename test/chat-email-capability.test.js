@@ -59,11 +59,18 @@ test('chat preserves saved provenance, restricts inference, and explains denied 
   t.mock.method(storage, 'init', async () => {});
   t.mock.method(storage, 'getStore', async () => ({ getThreadById: async () => row }));
   t.mock.method(memory, 'getThreadById', async () => row);
+  const savedMessages = [];
+  t.mock.method(memory, 'saveMessages', async ({ messages, memoryConfig }) => {
+    assert.equal(memoryConfig.workingMemory.enabled, false);
+    savedMessages.push(...messages);
+    return { messages };
+  });
   t.mock.method(memory, 'recall', async () => { recallCalls++; assert.fail('Route fixture must not recall protected messages'); });
   let lastOptions;
   t.mock.method(agent, 'stream', async (_message, options) => {
     modelCalls++;
     lastOptions = options;
+    assert.deepEqual(await memory.listTools(options.memory.options), {});
     assert.deepEqual(await gmailToolsForRequest(options.requestContext), {});
     await options.inputProcessors[1].processLLMRequest({ abort: message => { throw new Error(message); } });
     return { fullStream: (async function* () { yield { type: 'text-delta', payload: { text: 'Local answer' } }; })(), finishReason: Promise.resolve('stop') };
@@ -81,6 +88,10 @@ test('chat preserves saved provenance, restricts inference, and explains denied 
   assert.equal(keyReads, readsBefore);
   assert.equal(modelCalls, 0);
   assert.equal(recallCalls, 0);
+  assert.equal(savedMessages.length, 2);
+  assert.equal(savedMessages[0].role, 'user');
+  assert.equal(savedMessages[1].content.parts[0].text, denied[0].text);
+  assert.ok(savedMessages.every(message => message.threadId === row.id && message.resourceId === caller.userId));
 
   enabled = true;
   for (const currentLinks of [[], ['replacement'], ['original', 'additional']]) {
@@ -90,6 +101,9 @@ test('chat preserves saved provenance, restricts inference, and explains denied 
     assert.match(lastOptions.context[0].content, /no live Gmail tools/);
     assert.match(lastOptions.context[0].content, /Saved content discussion is authorized/);
     assert.equal(lastOptions.memory.thread, row.id);
+    assert.equal(lastOptions.memory.options.workingMemory.enabled, false);
+    assert.equal(lastOptions.memory.options.workingMemory.agentManaged, false);
+    assert.equal(lastOptions.maxSteps, 4);
     assert.deepEqual(row.metadata, originalMetadata);
   }
   // Captured current grant, not stored old revision, fences each model step.

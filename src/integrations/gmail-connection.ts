@@ -199,8 +199,13 @@ export async function finishLink(userId: string, sessionId: string, sessionUri: 
   });
   if (account?.status !== 'ACTIVE' || account.disabled) throw new IntegrationError(409, 'gmail_link_inactive', 'Composio has not verified an active Gmail grant.');
   // The verifier token is single-use. Save the verified link before attempting the retryable profile read in gmailStatus.
-  const result = await connections.updateMany({ where: { ...where, id: row.id, pendingState: row.pendingState, pendingId: row.pendingId, pendingExpiresAt: { gt: new Date() } }, data: { accountId: row.pendingId, ...emptyPending } });
-  if (!result.count) throw new IntegrationError(409, 'gmail_link_expired', 'The Gmail link expired, was cancelled, or was already used.');
+  await prisma.$transaction(async tx => {
+    const result = await tx.gmailConnection.updateMany({ where: { ...where, id: row.id, pendingState: row.pendingState, pendingId: row.pendingId, pendingExpiresAt: { gt: new Date() } }, data: { accountId: row.pendingId, ...emptyPending } });
+    if (!result.count) throw new IntegrationError(409, 'gmail_link_expired', 'The Gmail link expired, was cancelled, or was already used.');
+    // A verified link grants access by default, but never overrides a saved explicit opt-out.
+    await tx.user.updateMany({ where: { id: userId, gmailAgentOptOut: false, gmailAgentEnabled: false },
+      data: { gmailAgentEnabled: true, gmailAgentRevision: randomUUID() } });
+  });
 }
 
 export async function disconnect(userId: string, invalidateReviews: (accountId: string) => void, target?: string | null) {

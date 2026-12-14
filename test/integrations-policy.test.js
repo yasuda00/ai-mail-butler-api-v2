@@ -179,6 +179,19 @@ test('verified Gmail callback saves the link and returns JSON without forwarding
   t.after(() => Object.assign(delegate, { findFirst, updateMany, count }));
   delegate.findFirst = async () => ({ id: 'test-row', pendingId: 'test-account', pendingState: 'reserved' });
   delegate.count = async () => 0;
+  const transaction = prisma.$transaction;
+  t.after(() => { prisma.$transaction = transaction; });
+  let granted = false;
+  prisma.$transaction = async run => run({ gmailConnection: delegate, user: {
+    updateMany: async ({ where, data }) => {
+      assert.deepEqual(where, { id: 'local-user', gmailAgentOptOut: false, gmailAgentEnabled: false });
+      assert.equal(saved, true, 'grant follows verified link persistence');
+      assert.equal(data.gmailAgentEnabled, true);
+      assert.match(data.gmailAgentRevision, /^[0-9a-f-]{36}$/);
+      granted = true;
+      return { count: 1 };
+    },
+  } });
   let saved = false;
   delegate.updateMany = async ({ where, data }) => {
     assert.equal(where.id, 'test-row');
@@ -214,6 +227,7 @@ test('verified Gmail callback saves the link and returns JSON without forwarding
   });
   assert.equal(saved, true);
   assert.equal(response.status, 200);
+  assert.equal(granted, true);
   assert.equal(response.headers.get('location'), null);
   assert.deepEqual(await response.json(), { linked: true });
   assert.equal(response.headers.get('referrer-policy'), 'no-referrer');
