@@ -5,7 +5,7 @@ import test from 'node:test';
 import express from 'express';
 
 const fixtureUrl = process.env.MAIL_BUTLER_MASTRA_TEST_DATABASE_URL;
-test('HTTP chat streams a real Mastra tool loop, pins BYOK, and trims long persisted context', { skip: !fixtureUrl, timeout: 30_000 }, async t => {
+test('HTTP chat streams a real Mastra tool loop, pins BYOK, and recalls long persisted context', { skip: !fixtureUrl, timeout: 30_000 }, async t => {
   const db = new URL(fixtureUrl);
   assert.ok(['postgresql:', 'postgres:'].includes(db.protocol));
   assert.equal(db.hostname, '127.0.0.1');
@@ -142,7 +142,7 @@ test('HTTP chat streams a real Mastra tool loop, pins BYOK, and trims long persi
   }
   const prompt = JSON.stringify(calls.at(-1).messages);
   assert.match(prompt, /turn-3/);
-  assert.doesNotMatch(prompt, /Old marker/);
+  assert.match(prompt, /Old marker/);
   assert.match(prompt, /direct/);
   const memory = await mastra.getStorage().getStore('memory');
   await memory.updateResource({ resourceId: userId, workingMemory: JSON.stringify({ tone: 'oversized marker '.repeat(3000), unknown: 'unsupported marker' }) });

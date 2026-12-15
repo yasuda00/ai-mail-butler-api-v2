@@ -86,7 +86,7 @@ async function attachmentSource(account: Account, args: Record<string, unknown>)
   }
   return { messageId: message.id, attachmentId: part.id, fileName: part.filename, mimeType: typeof part.mimeType === 'string' ? part.mimeType : undefined };
 }
-export async function analyzeAttachment(account: Account, args: Record<string, unknown>, assertCurrent?: () => Promise<void>) {
+export async function analyzeAttachment(account: Account, args: Record<string, unknown>, assertCurrent?: () => Promise<void>, signal?: AbortSignal) {
   const startedAt = Date.now();
   let stage = 'verify_source';
   let downloadStatus: number | undefined;
@@ -100,7 +100,8 @@ export async function analyzeAttachment(account: Account, args: Record<string, u
     const url = attachmentDownloadUrl(file.downloadUrl);
     if (!url) throw new IntegrationError(502, 'attachment_download_invalid', 'Composio did not return a trusted attachment download.');
     stage = 'fetch_download';
-    const response = await fetch(url, { redirect: 'error', signal: AbortSignal.timeout(30_000), cache: 'no-store' });
+    const deadline = AbortSignal.timeout(30_000);
+    const response = await fetch(url, { redirect: 'error', signal: signal ? AbortSignal.any([signal, deadline]) : deadline, cache: 'no-store' });
     downloadStatus = response.status;
     stage = 'read_download';
     const max = attachmentMaxBytes();

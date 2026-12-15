@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { z } from 'zod';
-import { Composio, ComposioToolInputRequiredError } from '@composio/core';
+import { Composio, ComposioToolInputRequiredError, ToolRouterSession } from '@composio/core';
 import { prisma } from '../models/prisma.ts';
 import { Prisma } from '../generated/prisma/client.ts';
 import { IntegrationError, providerHttpStatus } from './errors.ts';
@@ -16,7 +16,10 @@ export const localGmailEnabled = () => process.env.MAIL_BUTLER_LOCAL_GMAIL === '
 const gmailEnabled = () => process.env.MAIL_BUTLER_GMAIL_ENABLED === 'true' || localGmailEnabled();
 export const gmailConfigured = () => Boolean(gmailEnabled() && process.env.COMPOSIO_GMAIL_AUTH_CONFIG_ID?.trim() && process.env.COMPOSIO_API_KEY?.trim());
 const providerTimeoutMs = 10_000;
-const timeout = () => ({ signal: AbortSignal.timeout(providerTimeoutMs) });
+const timeout = (parent?: AbortSignal, ms = providerTimeoutMs) => {
+  const deadline = AbortSignal.timeout(ms);
+  return { signal: parent ? AbortSignal.any([parent, deadline]) : deadline };
+};
 const emptyPending = { pendingId: null, pendingState: null, pendingSession: null, pendingExpiresAt: null };
 const pendingLink = { accountId: null } as const;
 export const gmailAccountId = z.string().regex(/^[a-zA-Z0-9_-]{1,180}$/);
@@ -33,10 +36,13 @@ function config() {
 }
 
 async function sessionFor(cfg: ReturnType<typeof config>, userId: string, accountId: string, request = timeout()) {
-  return cfg.client.sessions.create(identity(userId), {
+  const session = await cfg.client.sessions.create(identity(userId), {
     toolkits: [cfg.toolkit], authConfigs: { [cfg.toolkit]: cfg.authConfig }, connectedAccounts: { [cfg.toolkit]: [accountId] }, multiAccount: { enable: false },
     tools: { [cfg.toolkit]: [...gmailTools, 'GMAIL_GET_PROFILE'] }, manageConnections: false, sandbox: { enable: false }, instant: false, proxyExecute: false, mcp: false,
   }, request);
+  // The create() interface omits the concrete session's request options.
+  if (!(session instanceof ToolRouterSession)) throw new IntegrationError(502, 'gmail_session_unavailable', 'Gmail session is unavailable.');
+  return session;
 }
 
 async function mailboxAddress(cfg: ReturnType<typeof config>, userId: string, accountId: string, signal: AbortSignal, guard?: () => Promise<void>) {
@@ -47,7 +53,7 @@ async function mailboxAddress(cfg: ReturnType<typeof config>, userId: string, ac
     stage = 'tool_execute';
     // This single-account session already pins the verified mailbox.
     await guard?.();
-    const result = await session.execute('GMAIL_GET_PROFILE', { user_id: 'me' });
+    const result = await session.execute('GMAIL_GET_PROFILE', { user_id: 'me' }, undefined, { signal });
     if (result.resultType !== 'completed' || result.error) {
       console.warn('[gmail.profile]', result.resultType === 'blocked' ? 'tool_blocked' : 'tool_failed');
       return null;
@@ -77,17 +83,17 @@ async function owned(cfg: ReturnType<typeof config>, userId: string, id: string,
   throw new IntegrationError(503, 'gmail_ownership_unverified', 'Could not verify the connected account.');
 }
 
-async function connectionStatus(cfg: ReturnType<typeof config>, row: { userId: string; accountId: string | null; pendingExpiresAt: Date | null; revoking: boolean }, guard?: () => Promise<void>) {
+async function connectionStatus(cfg: ReturnType<typeof config>, row: { userId: string; accountId: string | null; pendingExpiresAt: Date | null; revoking: boolean }, guard?: () => Promise<void>, parent?: AbortSignal) {
   if (row.revoking) return { state: 'disconnect_pending' };
   if (!row.accountId) {
     return { state: row.pendingExpiresAt && row.pendingExpiresAt > new Date() ? 'link_pending' : 'link_expired' };
   }
   const controller = new AbortController();
-  const { signal } = controller;
+  const signal = parent ? AbortSignal.any([parent, controller.signal]) : controller.signal;
   try {
     return await Promise.race([
       verifyMailboxStatus(cfg, row.userId, row.accountId, signal, guard),
-      // The public SDK execute signature has no transport options. Bound the response anyway.
+      // Also bound the status response while a database check is pending.
       delay(providerTimeoutMs, { state: 'ownership_unverified' }, { signal, ref: false }),
     ]);
   } finally {
@@ -125,7 +131,7 @@ export async function gmailAccounts(userId: string) {
   return { configured: true, accounts, pending: pending ? (await connectionStatus(cfg, pending)).state : null };
 }
 
-export async function conversationEmailStatus(userId: string, scope: string[] | undefined, guard: () => Promise<void>): Promise<{
+export async function conversationEmailStatus(userId: string, scope: string[] | undefined, guard: () => Promise<void>, signal?: AbortSignal): Promise<{
   state: ChatEmailState; activeIds: string[]; profiles: Map<string, string>; partial?: boolean;
 }> {
   await guard();
@@ -136,7 +142,7 @@ export async function conversationEmailStatus(userId: string, scope: string[] | 
     const linked = rows.flatMap(row => row.accountId && !row.revoking ? [row.accountId] : []);
     const ids = scope ?? linked;
     const statuses = await Promise.all(rows.filter(row => !row.accountId || row.revoking || ids.includes(row.accountId)).map(async row => ({
-      accountId: row.accountId, ...await connectionStatus(cfg, row, guard),
+      accountId: row.accountId, ...await connectionStatus(cfg, row, guard, signal),
     })));
     await guard();
     for (const account of statuses) {
@@ -243,7 +249,7 @@ export async function disconnect(userId: string, invalidateReviews: (accountId: 
   return { state: 'disconnected', verifyGoogleRevocation: Boolean(accountId) };
 }
 
-export async function mailbox(userId: string, requestedAccountId?: string, guard?: () => Promise<void>) {
+export async function mailbox(userId: string, requestedAccountId?: string, guard?: () => Promise<void>, signal?: AbortSignal) {
   await guard?.();
   const cfg = config();
   const rows = await connections.findMany({ where: { userId, accountId: requestedAccountId ?? { not: null } }, take: 2 });
@@ -253,15 +259,15 @@ export async function mailbox(userId: string, requestedAccountId?: string, guard
   if (!accountId || row.revoking) throw new IntegrationError(409, 'gmail_connection_required', 'Link an active Gmail mailbox first.');
   const assertOwned = async () => {
     await guard?.();
-    const account = await owned(cfg, userId, accountId);
+    const account = await owned(cfg, userId, accountId, signal ? timeout(signal) : undefined);
     if (account?.status !== 'ACTIVE' || account.disabled || !await connections.count({ where: { userId, accountId, revoking: false } })) {
       throw new IntegrationError(409, 'gmail_reconnect_required', 'Mailbox access changed. Check the connection or reconnect.');
     }
   };
   await assertOwned();
-  const session = await sessionFor(cfg, userId, accountId);
+  const session = await sessionFor(cfg, userId, accountId, timeout(signal));
   const account = { accountId, assertOwned, async execute(name: string, args: Record<string, unknown>, beforeDispatch?: () => Promise<void>): Promise<Record<string, unknown>> {
-    if (name === 'analyze_attachment') return analyzeAttachment(account, args, beforeDispatch);
+    if (name === 'analyze_attachment') return analyzeAttachment(account, args, beforeDispatch, signal);
     const ids = Array.isArray(args.attachmentIds) ? args.attachmentIds as string[] : [];
     let call = gmailCall(name, { ...args, attachmentIds: undefined });
     await assertOwned();
@@ -270,7 +276,7 @@ export async function mailbox(userId: string, requestedAccountId?: string, guard
       const attachments = [];
       for (const file of staged) {
         await guard?.();
-        attachments.push(await cfg.client.files.upload({ file, toolSlug: call.slug, toolkitSlug: cfg.toolkit }, { signal: AbortSignal.timeout(30_000) }));
+        attachments.push(await cfg.client.files.upload({ file, toolSlug: call.slug, toolkitSlug: cfg.toolkit }, timeout(signal, 30_000)));
       }
       call = gmailCall(name, { ...args, attachments });
       attachmentFiles(userId, ids);
@@ -283,7 +289,8 @@ export async function mailbox(userId: string, requestedAccountId?: string, guard
     let stage = 'provider_execute';
     let outcome: string | undefined;
     try {
-      const result = await session.execute(call.slug, call.args);
+      signal?.throwIfAborted();
+      const result = await session.execute(call.slug, call.args, undefined, signal ? { signal } : undefined);
       if (result.resultType !== 'completed' || result.error || !result.logId) {
         outcome = result.resultType === 'blocked' ? 'blocked' : result.resultType !== 'completed' || result.error ? 'tool_failed' : 'missing_log_id';
         throw new IntegrationError(409, 'gmail_result_unverified', 'Gmail did not return a verified result. Check Gmail before retrying any write.');
@@ -309,9 +316,9 @@ export async function mailbox(userId: string, requestedAccountId?: string, guard
   return account;
 }
 
-export async function mailboxProfile(userId: string, accountId: string, guard?: () => Promise<void>) {
+export async function mailboxProfile(userId: string, accountId: string, guard?: () => Promise<void>, signal?: AbortSignal) {
   await guard?.();
-  const status = await connectionStatus(config(), { userId, accountId, pendingExpiresAt: null, revoking: false }, guard);
+  const status = await connectionStatus(config(), { userId, accountId, pendingExpiresAt: null, revoking: false }, guard, signal);
   await guard?.();
   return status.state === 'connected' && 'email' in status && typeof status.email === 'string' ? status.email : undefined;
 }

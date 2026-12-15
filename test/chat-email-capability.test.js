@@ -103,7 +103,7 @@ test('the same saved chat sees newly verified Gmail links without changing store
     lastOptions = options;
     assert.deepEqual(await memory.listTools(options.memory.options), {});
     assert.deepEqual(await gmailToolsForRequest(options.requestContext), {});
-    await options.inputProcessors[1].processLLMRequest({ abort: message => { throw new Error(message); } });
+    await options.inputProcessors[0].processLLMRequest({ abort: message => { throw new Error(message); } });
     return { fullStream: (async function* () { yield { type: 'text-delta', payload: { text: 'Local answer' } }; })(), finishReason: Promise.resolve('stop') };
   });
   function startChat(message, request = {}) {
@@ -126,7 +126,6 @@ test('the same saved chat sees newly verified Gmail links without changing store
     assert.equal(lastOptions.memory.thread, row.id);
     assert.equal(lastOptions.memory.options.workingMemory.enabled, false);
     assert.equal(lastOptions.memory.options.workingMemory.agentManaged, false);
-    assert.equal(lastOptions.maxSteps, 4);
     assert.deepEqual(row.metadata, originalMetadata);
   }
   row.metadata[historyBindingKey] = chatHistoryBinding(caller.userId);

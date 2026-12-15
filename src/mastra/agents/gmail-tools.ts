@@ -77,7 +77,7 @@ function chatTools(caller: Caller, access: ChatAccess) {
       const profiles = !op.write && (!target || access.ids.includes(target)) ? access.profiles : undefined;
       const roster = await Promise.all(access.ids.map(async accountId => ({ accountId,
         email: !access.activeIds.includes(accountId) ? undefined : profiles
-          ? profiles.get(accountId) : await mailboxProfile(caller.userId, accountId, access.assertCurrent),
+          ? profiles.get(accountId) : await mailboxProfile(caller.userId, accountId, access.assertCurrent, access.signal),
       })));
       await access.assertCurrent();
       let targets: MailboxTarget[];
@@ -96,7 +96,7 @@ function chatTools(caller: Caller, access: ChatAccess) {
           await access.assertCurrent();
           await assertApprovingSession(caller, source.accountId);
         };
-        const account = await mailbox(caller.userId, source.accountId, assertCurrent);
+        const account = await mailbox(caller.userId, source.accountId, assertCurrent, access.signal);
         const result = await executeGrantedWrite(caller, account, operation, args, { assertCurrent, signal: access.signal });
         await access.assertCurrent();
         return { ...result, accountId: source.accountId };
@@ -104,7 +104,7 @@ function chatTools(caller: Caller, access: ChatAccess) {
       const results = await Promise.all(targets.map(async source => {
         if (!source.email) return { accountId: source.accountId, state: 'unavailable' };
         try {
-          const account = await mailbox(caller.userId, source.accountId, access.assertCurrent);
+          const account = await mailbox(caller.userId, source.accountId, access.assertCurrent, access.signal);
           const assertCurrent = async () => {
             await access.assertCurrent();
             await assertApprovingSession(caller, source.accountId);

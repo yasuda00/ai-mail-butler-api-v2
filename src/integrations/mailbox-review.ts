@@ -89,10 +89,10 @@ async function reviewBasis(name: Operation, args: Record<string, unknown>, exec:
   return {};
 }
 
-async function approvalBasis(caller: Caller, account: Awaited<ReturnType<typeof mailbox>>, name: Operation, args: Record<string, unknown>, guard?: () => Promise<void>) {
+async function approvalBasis(caller: Caller, account: Awaited<ReturnType<typeof mailbox>>, name: Operation, args: Record<string, unknown>, guard?: () => Promise<void>, signal?: AbortSignal) {
   const basis = await reviewBasis(name, args, account.execute);
   if (!['send_message', 'reply_to_thread', 'forward', 'create_draft', 'update_draft'].includes(name)) return basis;
-  const sender = await mailboxProfile(caller.userId, account.accountId, guard);
+  const sender = await mailboxProfile(caller.userId, account.accountId, guard, signal);
   if (!sender) throw new IntegrationError(409, 'gmail_sender_unverified', 'Could not verify the sender address. Request a new review.');
   const attachments = attachmentManifests(caller.userId, Array.isArray(args.attachmentIds) ? args.attachmentIds as string[] : []);
   return { ...basis, sender, attachments };
@@ -133,7 +133,7 @@ export async function decide(caller: Caller, id: string, approve: boolean) {
 export async function executeGrantedWrite(caller: Caller, account: Awaited<ReturnType<typeof mailbox>>, name: Operation, args: Record<string, unknown>, write: WriteGuard) {
   await write.assertCurrent();
   await assertApprovingSession(caller, account.accountId);
-  const basis = await approvalBasis(caller, account, name, args, write.assertCurrent);
+  const basis = await approvalBasis(caller, account, name, args, write.assertCurrent, write.signal);
   await write.assertCurrent();
   return performWrite(caller, account, name, args, basis, write);
 }

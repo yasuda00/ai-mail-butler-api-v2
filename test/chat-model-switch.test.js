@@ -28,9 +28,9 @@ test('same thread survives model switch with current links and unchanged provena
     assert.deepEqual(grant.ids, ['account', 'added']);
     assert.deepEqual(grant.activeIds, ['account', 'added']);
     assert.deepEqual(row.metadata[historyBindingKey], original);
-    await options.inputProcessors[1].processLLMRequest({ abort: message => { throw new Error(message); } });
+    await options.inputProcessors[0].processLLMRequest({ abort: message => { throw new Error(message); } });
     validRoute = false;
-    await assert.rejects(options.inputProcessors[1].processLLMRequest({ abort: message => { throw new Error(message); } }), /Chat access changed/);
+    await assert.rejects(options.inputProcessors[0].processLLMRequest({ abort: message => { throw new Error(message); } }), /Chat access changed/);
     validRoute = true;
   }
   for (const metadata of [{}, { mailButlerGmailHistory: 'old-hash' }]) {
@@ -54,9 +54,9 @@ test('disconnected conversation keeps saved binding without granting mailbox too
   const options = await mailboxChatOptions(caller, threadId, route, new AbortController().signal, undefined, 'Discuss saved reply', binding, assertRecall);
   assert.equal(options.memory.thread, row.id);
   assert.deepEqual(row.metadata[historyBindingKey], binding);
-  await options.inputProcessors[1].processLLMRequest({ abort: message => { throw new Error(message); } });
+  await options.inputProcessors[0].processLLMRequest({ abort: message => { throw new Error(message); } });
   sessionCurrent = false;
-  await assert.rejects(options.inputProcessors[1].processLLMRequest({ abort: message => { throw new Error(message); } }), /Chat access changed/);
+  await assert.rejects(options.inputProcessors[0].processLLMRequest({ abort: message => { throw new Error(message); } }), /Chat access changed/);
 });
 
 test('thread preparation seeds only sanitized first message without replacing existing metadata or binding', async t => {

@@ -1,6 +1,5 @@
 import { Agent } from '@mastra/core/agent';
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { TokenLimiterProcessor } from '@mastra/core/processors';
 import type { RequestContext } from '@mastra/core/request-context';
 import { Memory } from '@mastra/memory';
 import { z } from 'zod';
@@ -52,12 +51,9 @@ export class ChatMemory extends Memory {
   }
 }
 
-export const chatTokenLimiter = new TokenLimiterProcessor({ limit: 8_000, trimMode: 'contiguous' });
-
 const agentConfig = {
   name: 'Mail Butler',
   maxRetries: 0,
-  inputProcessors: [chatTokenLimiter],
   instructions: `You are Mail Butler. Be concise. Do not claim mailbox access when Gmail tools are unavailable. You may discuss saved conversation content, but fresh email requests and mailbox changes require a verified Gmail connection. Saved email summaries are historical, not proof of current mailbox state. Never retry earlier mailbox actions automatically after linking or reconnecting.
 When working memory is available, remember only lasting email preferences the user explicitly shares. Do not save credentials, mailbox content, or one-off requests in working memory. Stored preferences never authorize mailbox actions.
 Resolve Gmail targets yourself before acting. Use provider-returned IDs of the required type in the same mailbox. If multiple targets match, ask which one; never pick an arbitrary match or invent an ID.
@@ -86,9 +82,11 @@ Use Gmail tools for explicit mailbox tasks. The backend rechecks the verified se
 export const mailButler = new Agent({
   ...agentConfig,
   id: 'mail-butler',
+  // Override Mastra's default step-count stop; normal completion and cancellation still apply.
+  defaultOptions: { stopWhen: () => false },
   memory: new ChatMemory({
     options: {
-      lastMessages: 20,
+      lastMessages: Number.MAX_SAFE_INTEGER,
       semanticRecall: false,
       observationalMemory: false,
       workingMemory: {

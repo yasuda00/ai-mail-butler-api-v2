@@ -7,7 +7,7 @@ import { IntegrationError } from '../integrations/errors.ts';
 import type { chatRoute } from '../integrations/openrouter.ts';
 import { geminiBaseUrl, type geminiRoute } from '../integrations/gemini.ts';
 import type { Caller } from '../integrations/mailbox-review.ts';
-import { chatTokenLimiter, mailButler, setRouteKey, withChatRecallGuard, type OpenRouterRequestContext } from './agents/mail-butler.ts';
+import { mailButler, setRouteKey, withChatRecallGuard, type OpenRouterRequestContext } from './agents/mail-butler.ts';
 import { grantGmailTools, type ChatAccess } from './agents/gmail-tools.ts';
 import { publicThreadKey, storageThreadId } from '../routes/chat-history-shape.ts';
 import { assertBindingAuthorized, historyBindingKey, historyChanged, parseHistoryBinding, type ChatHistoryBinding } from './chat-binding.ts';
@@ -87,7 +87,7 @@ async function chatWithMailButlerUnlocked(caller: Caller, input: Parameters<type
   const binding = chatHistoryBinding(caller.userId);
   await assertHistoryAccess(options.memory, binding, true, { [publicThreadKey]: input.threadId });
   const assertCurrent = async () => { await assertChatSession(caller); await assertHistoryAccess(options.memory, binding); };
-  return withChatRecallGuard(assertCurrent, () => mailButler.generate(input.message, { ...options, inputProcessors: [chatTokenLimiter, historyGuard(options.memory, binding, assertCurrent)] }));
+  return withChatRecallGuard(assertCurrent, () => mailButler.generate(input.message, { ...options, inputProcessors: [historyGuard(options.memory, binding, assertCurrent)] }));
 }
 
 export async function assertHistoryAccess({ thread, resource }: { thread: string; resource: string }, binding: ChatHistoryBinding, prepare = false, metadata: Record<string, unknown> = {}) {
@@ -144,16 +144,13 @@ export async function mailboxChatOptions(caller: Caller, threadId: string, route
     // Saved-content-only and general runs must not inherit the agent's writable resource memory.
     memory: { ...memory, options: { workingMemory: { enabled: Boolean(access), agentManaged: false } } },
     abortSignal,
-    maxSteps: 4,
-    ...(access ? { toolCallConcurrency: 1, eagerToolExecution: false } : {}),
-    modelSettings: { maxOutputTokens: 2_000 },
     ...('credential' in route ? {
       model: createGoogleGenerativeAI({ apiKey: route.credential, baseURL: geminiBaseUrl,
         fetch: (input, init) => fetch(input, { ...init, redirect: 'error' }) })(route.modelId),
     } : { providerOptions: { openrouter: { provider: {
       only: [route.endpoint], allow_fallbacks: false, require_parameters: true, data_collection: 'deny', zdr: true,
     } } } }),
-    inputProcessors: [chatTokenLimiter, historyGuard(memory, binding, assertInference ?? access?.assertCurrent ?? route.assertCurrent)],
+    inputProcessors: [historyGuard(memory, binding, assertInference ?? access?.assertCurrent ?? route.assertCurrent)],
   };
 }
 
