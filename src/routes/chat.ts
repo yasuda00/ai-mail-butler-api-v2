@@ -35,9 +35,16 @@ export async function streamChat(req: Request, res: Response) {
 async function streamChatUnlocked(input: z.infer<typeof chatInput>, res: Response) {
   const caller = res.locals.caller as Caller;
   const controller = new AbortController();
-  const disconnect = () => controller.abort();
+  const startedAt = Date.now();
+  let stage = 'initializing';
+  let abortCause: string | undefined;
+  const abort = (cause: string) => {
+    abortCause ??= cause;
+    controller.abort();
+  };
+  const disconnect = () => abort('client_disconnected');
   res.once('close', disconnect);
-  if (res.destroyed) controller.abort();
+  if (res.destroyed) disconnect();
   const deadline = AbortSignal.timeout(90_000);
   const signal = AbortSignal.any([controller.signal, deadline]);
   let stream: Awaited<ReturnType<typeof agent.stream>> | undefined;
@@ -52,6 +59,8 @@ async function streamChatUnlocked(input: z.infer<typeof chatInput>, res: Respons
       message: 'The reply did not finish. If a Gmail change may have started, check Gmail before retrying.' }) + '\n');
   }
   const timedOut = () => {
+    abortCause ??= 'chat_deadline';
+    console.error('[chat.abort]', JSON.stringify({ cause: abortCause, stage, elapsedMs: Date.now() - startedAt }));
     if (res.destroyed) return;
     if (res.headersSent) fail('stream_incomplete');
     else res.status(504).json({ code: 'stream_incomplete', error: 'Chat took too long.' });
@@ -59,8 +68,11 @@ async function streamChatUnlocked(input: z.infer<typeof chatInput>, res: Respons
   deadline.addEventListener('abort', timedOut, { once: true });
   try {
     signal.throwIfAborted();
+    stage = 'session_check';
     await assertChatSession(caller);
+    stage = 'attachment_validation';
     const uploads = attachmentManifests(caller.userId, input.attachmentIds ?? []);
+    stage = 'chat_memory';
     const memory = await agent.getMemory();
     if (!(memory instanceof ChatMemory)) throw new Error('Chat memory is not available.');
     const existing = await memory.getThreadById({ threadId: storageThreadId(caller.userId, input.threadId), resourceId: caller.userId });
@@ -73,11 +85,13 @@ async function streamChatUnlocked(input: z.infer<typeof chatInput>, res: Respons
       signal.throwIfAborted();
     };
     // Saved binding records provenance; current verified links determine this turn's tools.
+    stage = 'model_route_and_mailbox_status';
     const [route, live] = await Promise.all([
       chatRoute(caller.userId, signal),
       enabled ? conversationEmailStatus(caller.userId, input.accountId ? [input.accountId] : undefined, assertSession) : undefined,
     ]);
     const assertCurrent = async () => {
+      stage = 'authorization_check';
       signal.throwIfAborted();
       await Promise.all([route.assertCurrent(), assertChatSession(caller, access?.ids)]);
       signal.throwIfAborted();
@@ -125,9 +139,15 @@ async function streamChatUnlocked(input: z.infer<typeof chatInput>, res: Respons
     poll = setInterval(() => {
       if (checking || signal.aborted) return;
       checking = true;
-      void assertCurrent().catch(() => controller.abort()).finally(() => { checking = false; });
+      void assertCurrent().catch(error => {
+        abortCause ??= 'authorization_check_failed';
+        console.error('[chat.authorization_check_failed]', JSON.stringify({ elapsedMs: Date.now() - startedAt,
+          error: error instanceof Error ? error.stack ?? error.message : String(error) }));
+        abort('authorization_check_failed');
+      }).finally(() => { checking = false; });
     }, 250);
     poll.unref();
+    stage = 'agent_stream_setup';
     stream = await withChatRecallGuard(async () => {
       await Promise.all([assertCurrent(), assertHistoryAccess(options.memory, binding)]);
     }, () => agent.stream(uploads.length
@@ -139,6 +159,7 @@ async function streamChatUnlocked(input: z.infer<typeof chatInput>, res: Respons
     res.set({ 'Content-Type': 'application/x-ndjson; charset=utf-8', 'X-Accel-Buffering': 'no' });
     res.flushHeaders();
     for await (const chunk of stream.fullStream) {
+      stage = `stream_${chunk.type}`;
       signal.throwIfAborted();
       switch (chunk.type) {
         case 'text-delta': await emit('text', { text: chunk.payload.text }); break;
@@ -150,8 +171,17 @@ async function streamChatUnlocked(input: z.infer<typeof chatInput>, res: Respons
           break;
         case 'tool-call-approval':
         case 'tool-call-suspended':
+          abort('mastra_suspended');
+          break;
         case 'error':
-        case 'tripwire': controller.abort(); break;
+          abortCause ??= 'mastra_stream_error';
+          console.error('[chat.stream_error]', JSON.stringify({ elapsedMs: Date.now() - startedAt,
+            error: chunk.payload.error instanceof Error ? chunk.payload.error.stack ?? chunk.payload.error.message : String(chunk.payload.error) }));
+          abort('mastra_stream_error');
+          break;
+        case 'tripwire':
+          abort('mastra_tripwire');
+          break;
       }
     }
     await assertCurrent();
@@ -160,8 +190,10 @@ async function streamChatUnlocked(input: z.infer<typeof chatInput>, res: Respons
     signal.throwIfAborted();
     res.end(JSON.stringify({ type: 'done', truncated: reason === 'length' }) + '\n');
   } catch (err) {
-    console.error('[chat.failed]', err instanceof Error ? err.stack ?? err.message : String(err));
-    controller.abort();
+    abortCause ??= deadline.aborted ? 'chat_deadline' : signal.aborted ? 'signal_aborted' : 'request_failed';
+    console.error('[chat.failed]', JSON.stringify({ cause: abortCause, stage, elapsedMs: Date.now() - startedAt,
+      error: err instanceof Error ? err.stack ?? err.message : String(err) }));
+    abort('request_failed');
     if (!res.headersSent && !res.destroyed) throw err;
     fail(deadline.aborted ? 'stream_incomplete' : err instanceof IntegrationError && err.code === 'gmail_conversation_mismatch' ? err.code : undefined);
   } finally {
