@@ -11,6 +11,7 @@ import { assertApprovingSession, clearReviews, decide, propose } from '../integr
 import type { Caller } from '../integrations/mailbox-review.ts';
 import { keyStatus, listModels, removeKey, saveKey, selectModel } from '../integrations/openrouter.ts';
 import { openRouterKeySchema } from '../integrations/openrouter-input.ts';
+import { geminiKeySchema, geminiStatus, removeGeminiKey, saveGeminiKey } from '../integrations/gemini.ts';
 import { clearChatReviews, resumeChat, streamChat } from './chat.ts';
 import { deleteChatThread, getChatHistory, listChatThreads } from './chat-history.ts';
 import { attachmentMaxBytes, attachmentManifests, stageAttachment, deleteAttachment } from '../integrations/attachments.ts';
@@ -77,6 +78,9 @@ export function mountIntegrationRoutes(app: Express, origin: string) {
   api.get('/openrouter', send(c => keyStatus(c.userId)));
   api.put('/openrouter/key', send((c, req) => saveKey(c.userId, requireData(secret, req.body).key)));
   api.delete('/openrouter/key', send(c => removeKey(c.userId)));
+  api.get('/gemini', send(c => geminiStatus(c.userId)));
+  api.put('/gemini/key', send((c, req) => saveGeminiKey(c.userId, requireData(z.strictObject({ key: geminiKeySchema }), req.body).key)));
+  api.delete('/gemini/key', send(c => removeGeminiKey(c.userId)));
   api.post('/chat', streamChat);
   api.post('/chat/resume', resumeChat);
   api.get('/chat/threads', listChatThreads);

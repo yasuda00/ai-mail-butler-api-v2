@@ -1,9 +1,11 @@
 import { Mastra } from '@mastra/core';
+import { createGoogleGenerativeAI } from '@ai-sdk/google';
 import { RequestContext } from '@mastra/core/request-context';
 import { InMemoryStore, TABLE_THREADS } from '@mastra/core/storage';
 import { PostgresStore } from '@mastra/pg';
 import { IntegrationError } from '../integrations/errors.ts';
 import type { chatRoute } from '../integrations/openrouter.ts';
+import { geminiBaseUrl, type geminiRoute } from '../integrations/gemini.ts';
 import type { Caller } from '../integrations/mailbox-review.ts';
 import { chatTokenLimiter, mailButler, setRouteKey, withChatRecallGuard, type OpenRouterRequestContext } from './agents/mail-butler.ts';
 import { grantGmailTools, type ChatAccess } from './agents/gmail-tools.ts';
@@ -30,7 +32,7 @@ export const mastra = new Mastra({
 // Server only: pass a verified caller and server-resolved model credentials.
 function chatOptions(
   { userId }: Caller,
-  { threadId, modelId, openRouterApiKey }: Omit<OpenRouterRequestContext, 'userId'> & { threadId: string },
+  { threadId, modelId, openRouterApiKey }: { threadId: string; modelId: string; openRouterApiKey?: string },
 ) {
   assertChatStorage();
   if (!userId.trim() || !threadId.trim()) throw new Error('Chat requires a user and thread ID.');
@@ -38,7 +40,7 @@ function chatOptions(
   const requestContext = new RequestContext<OpenRouterRequestContext>();
   requestContext.set('userId', userId);
   requestContext.set('modelId', modelId);
-  setRouteKey(requestContext, openRouterApiKey);
+  if (openRouterApiKey !== undefined) setRouteKey(requestContext, openRouterApiKey);
   return {
     requestContext,
     memory: { thread: storedId, resource: userId },
@@ -124,11 +126,13 @@ export function chatHistoryBinding(userId: string, access?: Pick<ChatAccess, 'id
   return { userId, gmailConnectionIds: access ? [...access.ids] : [],
     mailboxScope: access ? { pinned: access.pinned ?? null } : null };
 }
-export async function mailboxChatOptions(caller: Caller, threadId: string, route: Awaited<ReturnType<typeof chatRoute>>, abortSignal: AbortSignal, access?: ChatAccess, firstMessage?: string, historyBinding?: ChatHistoryBinding, assertInference?: () => Promise<void>) {
+
+export async function mailboxChatOptions(caller: Caller, threadId: string, route: Awaited<ReturnType<typeof chatRoute | typeof geminiRoute>>, abortSignal: AbortSignal, access?: ChatAccess, firstMessage?: string, historyBinding?: ChatHistoryBinding, assertInference?: () => Promise<void>) {
   const { requestContext, memory } = chatOptions(caller, { threadId, ...route });
   const binding = historyBinding ?? chatHistoryBinding(caller.userId, access);
   await assertHistoryAccess(memory, binding, true, {
     [publicThreadKey]: threadId,
+
     ...(firstMessage === undefined ? {} : { [firstTitleMessageKey]: titleMessage(firstMessage) }),
   });
 
@@ -143,9 +147,12 @@ export async function mailboxChatOptions(caller: Caller, threadId: string, route
     maxSteps: 4,
     ...(access ? { toolCallConcurrency: 1, eagerToolExecution: false } : {}),
     modelSettings: { maxOutputTokens: 2_000 },
-    providerOptions: { openrouter: { provider: {
+    ...('credential' in route ? {
+      model: createGoogleGenerativeAI({ apiKey: route.credential, baseURL: geminiBaseUrl,
+        fetch: (input, init) => fetch(input, { ...init, redirect: 'error' }) })(route.modelId),
+    } : { providerOptions: { openrouter: { provider: {
       only: [route.endpoint], allow_fallbacks: false, require_parameters: true, data_collection: 'deny', zdr: true,
-    } } },
+    } } } }),
     inputProcessors: [chatTokenLimiter, historyGuard(memory, binding, assertInference ?? access?.assertCurrent ?? route.assertCurrent)],
   };
 }

@@ -1,5 +1,5 @@
 # ai-mail-butler-api-v2
-REST API for a Mastra agent using OpenRouter and Composio Gmail. No bundled UI.
+REST API for a Mastra agent using OpenRouter, Gemini, and Composio Gmail. No bundled UI.
 
 ## Setup with Supabase
 
@@ -67,7 +67,15 @@ All routes below are under `/api/mail-butler`. Use the Better Auth session cooki
 
 Set `OPENROUTER_KEY_ENCRYPTION_KEY` to 32 random bytes in standard base64. Saving your own OpenRouter key automatically selects and validates the first eligible route; the response includes `configured`, `model`, and `endpoint`. Use the model picker to change it. If no eligible route exists, the key is saved with `model` and `endpoint` set to `null`; chat remains blocked until an eligible route is selected. Replacing the key selects a fresh default. Catalog order does not imply cheapest or best. The server rechecks the route before inference. Requests can incur charges; catalog prices may change and no spending cap is enforced.
 
-Gmail tools require an active mailbox linked through Composio and an explicitly cleared inference route. Set `MAIL_BUTLER_GMAIL_ENABLED=true`, `COMPOSIO_API_KEY`, and `COMPOSIO_GMAIL_AUTH_CONFIG_ID` on the backend to enable Gmail in any environment, including `NODE_ENV=production`. Missing credentials keep Gmail unconfigured. The legacy `MAIL_BUTLER_LOCAL_GMAIL=true` opt-in still enables Gmail only outside production and binds the API to loopback; leave it unset or false on Render.
+Gmail tools require an active mailbox linked through Composio and a configured model. Set `MAIL_BUTLER_GMAIL_ENABLED=true`, `COMPOSIO_API_KEY`, and `COMPOSIO_GMAIL_AUTH_CONFIG_ID` on the backend to enable Gmail in any environment, including `NODE_ENV=production`. Missing credentials keep Gmail unconfigured. The legacy `MAIL_BUTLER_LOCAL_GMAIL=true` opt-in still enables Gmail only outside production and binds the API to loopback; leave it unset or false on Render.
+
+### Gemini
+
+Apply the Prisma migration, then save a Google AI Studio API key in **Settings → Gemini**. The app encrypts it using the existing server master key. The picker uses `GEMINI_MODEL` (default `gemini-3.5-flash-lite`); after changing it, re-save the key. Billing depends on the Google project; the app does not enforce a spend cap or detect the billing tier.
+
+`GET /gemini` returns `{ configured, model, endpoint: null }`; `PUT /gemini/key` saves `{ key }`, and `DELETE /gemini/key` removes it from the app. To select Gemini, send `provider: "gemini"` to `POST /chat`; omitting it still selects OpenRouter. Both use the same linked Gmail tools, attachments, and owned conversation history. Switching does not require relinking Gmail or starting a new chat.
+
+When selected, Gemini can receive Gmail content and conversation history. Review the [Gemini Developer API terms](https://aistudio.google.com/docs/terms) before using private data: Google says not to submit personal or confidential information to unpaid services and describes limited abuse-monitoring logging for paid services. This adapter does not provide zero data retention.
 
 ### Render backend with a Vercel frontend
 

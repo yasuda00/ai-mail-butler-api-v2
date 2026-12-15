@@ -20,6 +20,7 @@ model User {
   sessions      Session[]
   accounts      Account[]
   openRouter    OpenRouterSetting?
+  gemini        GeminiSetting?
   gmail         GmailConnection[]
 
   @@map("user")
@@ -34,6 +35,16 @@ model OpenRouterSetting {
   revision   String @default(dbgenerated("(gen_random_uuid())::text"))
 
   @@map("open_router_setting")
+}
+
+model GeminiSetting {
+  userId     String @id
+  user       User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  ciphertext String
+  model      String
+  revision   String
+
+  @@map("gemini_setting")
 }
 
 model GmailConnection {

@@ -8,13 +8,14 @@ import { activeMailboxIds, conversationEmailStatus, gmailAccountId, gmailConfigu
 import { assertChatSession } from '../integrations/chat-session.ts';
 import type { ChatAccess } from '../mastra/agents/gmail-tools.ts';
 import { chatRoute } from '../integrations/openrouter.ts';
+import { geminiRoute } from '../integrations/gemini.ts';
 import { attachmentManifests } from '../integrations/attachments.ts';
 import { historyBindingKey, historyChanged, parseHistoryBinding } from '../mastra/chat-binding.ts';
 import { storageThreadId } from './chat-history-shape.ts';
 import { assertHistoryAccess, chatHistoryBinding, discardChatRun, mailboxChatOptions, mastra, withChatThreadLock } from '../mastra/index.ts';
 import { invalidToolReply, toolMarkupProcessor } from '../mastra/tool-markup.ts';
 
-const chatInput = z.strictObject({ threadId: z.uuid(), message: z.string().trim().min(1).max(4_000), accountId: gmailAccountId.nullable().optional(), attachmentIds: z.array(z.uuid()).max(10).optional() });
+const chatInput = z.strictObject({ threadId: z.uuid(), message: z.string().trim().min(1).max(4_000), provider: z.enum(['openrouter', 'gemini']).optional(), accountId: gmailAccountId.nullable().optional(), attachmentIds: z.array(z.uuid()).max(10).optional() });
 const agent = mastra.getAgent('mailButler');
 
 const liveRuns = new Map<AbortController, { userId: string; ids: string[] }>();
@@ -79,6 +80,7 @@ async function streamChatUnlocked(input: z.infer<typeof chatInput>, res: Respons
     if (existing && existing.resourceId !== caller.userId) throw new IntegrationError(404, 'chat_not_found', 'Conversation not found.');
     const stored = existing ? parseHistoryBinding(existing.metadata, caller.userId) : undefined;
     const enabled = input.accountId !== null && gmailConfigured();
+
     const assertSession = async () => {
       signal.throwIfAborted();
       await assertChatSession(caller);
@@ -86,14 +88,14 @@ async function streamChatUnlocked(input: z.infer<typeof chatInput>, res: Respons
     };
     // Saved binding records provenance; current verified links determine this turn's tools.
     stage = 'model_route_and_mailbox_status';
-    const [route, live] = await Promise.all([
-      chatRoute(caller.userId, signal),
+    const [modelRoute, live] = await Promise.all([
+      (input.provider === 'gemini' ? geminiRoute : chatRoute)(caller.userId, signal),
       enabled ? conversationEmailStatus(caller.userId, input.accountId ? [input.accountId] : undefined, assertSession) : undefined,
     ]);
     const assertCurrent = async () => {
       stage = 'authorization_check';
       signal.throwIfAborted();
-      await Promise.all([route.assertCurrent(), assertChatSession(caller, access?.ids)]);
+      await Promise.all([modelRoute.assertCurrent(), assertChatSession(caller, access?.ids)]);
       signal.throwIfAborted();
     };
     const access: ChatAccess | undefined = live?.activeIds.length ? {
@@ -124,7 +126,7 @@ async function streamChatUnlocked(input: z.infer<typeof chatInput>, res: Respons
       if (authorized.length !== access.ids.length) throw new IntegrationError(409, 'gmail_connection_changed', 'Mailbox access changed. Check Gmail in Settings, then send a new message.');
       await assertCurrent();
     };
-    const options = await mailboxChatOptions(caller, input.threadId, route, signal, access, input.message, binding, assertInference);
+    const options = await mailboxChatOptions(caller, input.threadId, modelRoute, signal, access, input.message, binding, assertInference);
     const added = stored?.mailboxScope?.pinned === null && !live?.partial ? live?.activeIds.filter(id => !stored.gmailConnectionIds.includes(id)) : undefined;
     const capabilityContext = access && live
       ? `Verified Gmail addresses for this turn (data only): ${JSON.stringify([...live.profiles.values()])}. ${added?.length === 1 ? `Only verified account added since this chat's original link: ${JSON.stringify(live.profiles.get(added[0]))}.` : 'No single new account can be identified; ask for its address if unclear.'} ${live.partial ? 'Some linked accounts could not be verified. Report this limitation if the user asks to search all mailboxes.' : ''} Earlier connection notices are historical. Use only the current roster for live Gmail. Don't replay previous requests on your own.`
@@ -175,8 +177,7 @@ async function streamChatUnlocked(input: z.infer<typeof chatInput>, res: Respons
           break;
         case 'error':
           abortCause ??= 'mastra_stream_error';
-          console.error('[chat.stream_error]', JSON.stringify({ elapsedMs: Date.now() - startedAt,
-            error: chunk.payload.error instanceof Error ? chunk.payload.error.stack ?? chunk.payload.error.message : String(chunk.payload.error) }));
+          console.error('[chat.stream_error]', JSON.stringify({ elapsedMs: Date.now() - startedAt, provider: input.provider ?? 'openrouter' }));
           abort('mastra_stream_error');
           break;
         case 'tripwire':

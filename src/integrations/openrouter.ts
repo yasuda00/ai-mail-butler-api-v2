@@ -1,9 +1,10 @@
-import { createCipheriv, createDecipheriv, randomBytes, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { prisma } from '../models/prisma.ts';
 import { IntegrationError } from './errors.ts';
 import { openRouterModelIdSchema as modelId } from './openrouter-input.ts';
 import { openRouterBaseUrl } from './openrouter-url.ts';
+import { sealProviderKey, unsealProviderKey } from './provider-key.ts';
 
 const db = prisma.openRouterSetting;
 
@@ -14,29 +15,8 @@ const endpointRow = z.object({ model_id: modelId, model_name: z.string(), tag: e
 const asUnavailable = () => new IntegrationError(502, 'openrouter_unavailable', 'OpenRouter could not complete this request. Check your key, limits, and selected endpoint.');
 const settingsChanged = () => new IntegrationError(409, 'key_changed', 'OpenRouter settings changed; reload and try again.');
 const routeIneligible = () => new IntegrationError(409, 'openrouter_route_ineligible', 'The exact OpenRouter endpoint is no longer eligible. Choose another.');
-function masterKey() {
-  const encoded = process.env.OPENROUTER_KEY_ENCRYPTION_KEY ?? '';
-  const key = Buffer.from(encoded, 'base64');
-  if (key.length !== 32 || key.toString('base64') !== encoded) {
-    throw new IntegrationError(503, 'key_storage_unconfigured', 'OpenRouter key storage is not configured.');
-  }
-  return key;
-}
-
-function seal(userId: string, secret: string) {
-  const iv = randomBytes(12);
-  const cipher = createCipheriv('aes-256-gcm', masterKey(), iv).setAAD(Buffer.from(`openrouter:v1:${userId}`));
-  const ciphertext = Buffer.concat([cipher.update(secret, 'utf8'), cipher.final()]);
-  return ['v1', iv.toString('base64url'), cipher.getAuthTag().toString('base64url'), ciphertext.toString('base64url')].join('.');
-}
-
-function unseal(userId: string, value: string) {
-  const [version, iv, tag, ciphertext] = value.split('.');
-  if (version !== 'v1' || !iv || !tag || !ciphertext) throw asUnavailable();
-  const decipher = createDecipheriv('aes-256-gcm', masterKey(), Buffer.from(iv, 'base64url'))
-    .setAAD(Buffer.from(`openrouter:v1:${userId}`)).setAuthTag(Buffer.from(tag, 'base64url'));
-  return Buffer.concat([decipher.update(Buffer.from(ciphertext, 'base64url')), decipher.final()]).toString('utf8');
-}
+const seal = (userId: string, key: string) => sealProviderKey('openrouter', userId, key);
+const unseal = (userId: string, value: string) => unsealProviderKey('openrouter', userId, value, asUnavailable);
 
 async function get(path: string, key?: string, signal?: AbortSignal) {
   const base = openRouterBaseUrl();
