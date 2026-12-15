@@ -150,6 +150,7 @@ async function streamChatUnlocked(input: z.infer<typeof chatInput>, res: Respons
       signal.throwIfAborted();
       switch (chunk.type) {
         case 'text-delta': await emit('text', { text: chunk.payload.text }); break;
+        case 'reasoning-delta': await emit('reasoning', { text: chunk.payload.text }); break;
         case 'tool-call':
         case 'tool-result':
         case 'tool-error': {
