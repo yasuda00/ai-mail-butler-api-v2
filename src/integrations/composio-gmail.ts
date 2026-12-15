@@ -21,12 +21,13 @@ const labels = (a: Record<string, unknown>) => ({ add_label_ids: a.addLabelIds, 
 const message = (a: Record<string, unknown>) => ({ message_id: a.messageId });
 const thread = (a: Record<string, unknown>) => ({ thread_id: a.threadId });
 const empty = () => ({});
+const getAttachment = ['GET_ATTACHMENT', (a: Record<string, unknown>) => ({ ...message(a), attachment_id: a.attachmentId, file_name: a.fileName })] satisfies [string, (args: Record<string, unknown>) => Record<string, unknown>];
 const adapters = {
   search_threads: ['LIST_THREADS', a => ({ ...page(a), query: a.query, verbose: false })],
   get_message: ['FETCH_MESSAGE_BY_MESSAGE_ID', a => ({ ...message(a), format: format(a) })],
   get_thread: ['FETCH_MESSAGE_BY_THREAD_ID', a => ({ ...thread(a), page_token: a.pageToken })],
-  download_attachment: ['GET_ATTACHMENT', a => ({ ...message(a), attachment_id: a.attachmentId, file_name: a.fileName })],
-  analyze_attachment: ['GET_ATTACHMENT', a => ({ ...message(a), attachment_id: a.attachmentId, file_name: a.fileName })],
+  download_attachment: getAttachment,
+  analyze_attachment: getAttachment,
   list_drafts: ['LIST_DRAFTS', a => ({ ...page(a), verbose: false })],
   get_draft: ['GET_DRAFT', a => ({ draft_id: a.draftId, format: format(a) })],
   list_labels: ['LIST_LABELS', empty],

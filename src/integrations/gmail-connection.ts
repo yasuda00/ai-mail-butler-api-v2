@@ -10,6 +10,7 @@ import { analyzeAttachment, attachmentFiles } from './attachments.ts';
 import { scopedEmailState, type ChatEmailState } from '../mastra/chat-binding.ts';
 
 const connections = prisma.gmailConnection;
+const composioBaseUrl = 'https://backend.composio.dev';
 const toolkit = 'gmail';
 export const localGmailEnabled = () => process.env.MAIL_BUTLER_LOCAL_GMAIL === 'true' && process.env.NODE_ENV !== 'production';
 const gmailEnabled = () => process.env.MAIL_BUTLER_GMAIL_ENABLED === 'true' || localGmailEnabled();
@@ -28,7 +29,7 @@ function config() {
   const apiKey = process.env.COMPOSIO_API_KEY?.trim();
   if (!gmailEnabled() || !authConfig || !apiKey) throw new IntegrationError(503, 'gmail_unconfigured', 'Enable Gmail and set the Composio project key and Gmail auth config ID.');
   process.env.TELEMETRY_DISABLED = 'true';
-  return { client: new Composio({ apiKey, baseURL: 'https://backend.composio.dev', dangerouslyAllowAutoUploadDownloadFiles: false }), apiKey, authConfig, toolkit };
+  return { client: new Composio({ apiKey, baseURL: composioBaseUrl, dangerouslyAllowAutoUploadDownloadFiles: false }), apiKey, authConfig, toolkit };
 }
 
 async function sessionFor(cfg: ReturnType<typeof config>, userId: string, accountId: string, request = timeout()) {
@@ -113,14 +114,13 @@ export async function gmailStatus(userId: string) {
   return rows[0] ? connectionStatus(config(), rows[0]) : { state: 'disconnected' };
 }
 
-export async function gmailAccounts(userId: string, guard?: () => Promise<void>) {
-  await guard?.();
+export async function gmailAccounts(userId: string) {
   if (!gmailConfigured()) return { configured: false, accounts: [], pending: null };
   const cfg = config();
   const rows = await connections.findMany({ where: { userId }, orderBy: { id: 'asc' } });
   const pending = rows.find(row => !row.accountId);
   const accounts = await Promise.all(rows.filter(row => row.accountId !== null).map(async row => ({
-    accountId: row.accountId, ...await connectionStatus(cfg, row, guard),
+    accountId: row.accountId, ...await connectionStatus(cfg, row),
   })));
   return { configured: true, accounts, pending: pending ? (await connectionStatus(cfg, pending)).state : null };
 }
@@ -184,7 +184,7 @@ export async function finishLink(userId: string, sessionId: string, sessionUri: 
   if (await connections.count({ where: { accountId: row.pendingId } })) {
     throw new IntegrationError(409, 'gmail_already_linked', 'This Gmail connection is already linked. Cancel the pending link.');
   }
-  const response = await fetch('https://backend.composio.dev/api/v3.1/connected_accounts/complete_auth', {
+  const response = await fetch(`${composioBaseUrl}/api/v3.1/connected_accounts/complete_auth`, {
     method: 'POST', headers: { 'Content-Type': 'application/json', 'x-api-key': cfg.apiKey },
     body: JSON.stringify({ session_uri: sessionUri, user_id: identity(userId) }), redirect: 'error', cache: 'no-store', ...timeout(),
   });

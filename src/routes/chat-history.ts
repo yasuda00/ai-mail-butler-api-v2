@@ -47,7 +47,6 @@ export async function getChatHistory(req: Request, res: Response) {
   const threadId = parsed.data;
   const storedId = storageThreadId(caller.userId, threadId);
   const memory = await agent.getMemory();
-  if (!memory) throw new Error('Chat memory is not available.');
   if (!(memory instanceof ChatMemory)) throw new Error('Chat memory is not available.');
   const thread = await memory.getThreadById({ threadId: storedId, resourceId: caller.userId });
   if (!thread || thread.resourceId !== caller.userId) throw new IntegrationError(404, 'chat_not_found', 'Conversation not found.');

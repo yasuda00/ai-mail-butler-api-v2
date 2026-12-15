@@ -57,7 +57,7 @@ All routes below are under `/api/mail-butler`. Use the Better Auth session cooki
 | `DELETE /gmail/accounts/:accountId` | Disconnect only this mailbox. If revocation fails, refresh and retry that account. |
 | `DELETE /gmail/connect` | Cancel or retry cleanup of the pending link without disconnecting any linked mailbox. |
 | `GET /gmail` / `DELETE /gmail` | Legacy single-connection endpoints. If more than one connection or link exists, they return `409` with `gmail_account_required`. |
-| `GET /gmail/operations` | List supported Gmail operations and their input schemas. |
+| `GET /gmail/operations` | List direct Gmail operations and their input schemas. Attachment analysis is available only in chat. |
 | `POST /gmail/operations` | Send `{ "accountId": "…", "name": "…", "args": { … } }`. Reads return data directly; writes return a review pinned to that account. You can omit `accountId` only when exactly one mailbox is linked. |
 | `POST /gmail/reviews/:id` | Submit `{ "approve": true }` (or `false`) for a direct Gmail review. |
 | `POST /chat` | Send `{ "threadId": "<UUID>", "message": "…" }` to use verified Gmail accounts without a picker, including in a chat started before linking. Send `accountId` to pin an unbound chat to one linked mailbox, or `accountId: null` for a turn without live Gmail. |

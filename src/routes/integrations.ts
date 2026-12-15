@@ -35,8 +35,10 @@ const errorHandler: ErrorRequestHandler = (error, req, res, _next) => {
     return;
   }
   const status = error?.status === 413 ? 413 : error?.status === 400 ? 400 : 502;
-
-  res.status(status).json({ code: 'request_failed', error: status === 502 ? 'Mail Butler could not complete the request. Check provider and app settings.' : 'Invalid JSON request.' });
+  const message = status === 413 ? 'Request body exceeds the allowed size.'
+    : status === 400 ? 'Invalid request body.'
+    : 'Mail Butler could not complete the request. Check provider and app settings.';
+  res.status(status).json({ code: 'request_failed', error: message });
 };
 
 export function mountIntegrationRoutes(app: Express, origin: string) {
@@ -99,21 +101,18 @@ export function mountIntegrationRoutes(app: Express, origin: string) {
   api.delete('/gmail', send(c => removeGmail(c)));
   api.delete('/gmail/accounts/:accountId', send((c, req) => removeGmail(c, requireData(gmailAccountId, req.params.accountId))));
   api.delete('/gmail/connect', send(c => removeGmail(c, null)));
-  api.get('/gmail/operations', send(() => Object.entries(operations).filter(([name]) => supportsOperation(name)).map(([name, op]) => ({ name, description: op.description, write: op.write, schema: z.toJSONSchema(op.schema, { io: 'input' }) }))));
+  api.get('/gmail/operations', send(() => Object.entries(operations).filter(([name]) => name !== 'analyze_attachment' && supportsOperation(name)).map(([name, op]) => ({ name, description: op.description, write: op.write, schema: z.toJSONSchema(op.schema, { io: 'input' }) }))));
   api.post('/gmail/operations', send(async (c, req) => {
     const input = requireData(direct, req.body);
     const { name, args, operation } = parseOperation(input.name, input.args);
-    if (name === 'analyze_attachment') throw new IntegrationError(400, 'attachment_chat_consent_required', 'Use chat attachment analysis with Gmail agent access enabled. Download remains available separately.');
+    if (name === 'analyze_attachment') throw new IntegrationError(400, 'attachment_chat_consent_required', 'Ask in chat to analyze an attachment from a verified Gmail mailbox. Download remains available separately.');
     if (!supportsOperation(name)) throw new IntegrationError(400, 'gmail_action_unsupported', 'This Gmail operation is not supported.');
     const account = await mailbox(c.userId, input.accountId);
     if (operation.write) return { text: 'Review the operation before proceeding. Nothing was changed.', review: await propose(c, account, name, args) };
-    if (name === 'download_attachment') {
-      const assertCurrent = () => assertApprovingSession(c, account.accountId);
-      const data = await account.execute(name, args, assertCurrent);
-      await assertCurrent();
-      return { text: 'Gmail returned the following result.', data };
-    }
-    return { text: 'Gmail returned the following result.', data: bounded(await account.execute(name, args)) };
+    const assertCurrent = name === 'download_attachment' ? () => assertApprovingSession(c, account.accountId) : undefined;
+    const data = await account.execute(name, args, assertCurrent);
+    await assertCurrent?.();
+    return { text: 'Gmail returned the following result.', data: assertCurrent ? data : bounded(data) };
   }));
   api.post('/gmail/reviews/:id', send((c, req) => decide(c, requireData(z.uuid(), req.params.id), requireData(decision, req.body).approve)));
   api.use(errorHandler);

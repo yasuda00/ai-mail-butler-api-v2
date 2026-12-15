@@ -11,7 +11,7 @@ export function storageThreadId(userId: string, threadId: string) {
   return createHash('sha256').update(JSON.stringify([userId, threadId])).digest('hex');
 }
 const decimal = (fallback: number, max: number) => z.string().regex(/^(0|[1-9]\d*)$/).transform(Number).pipe(z.number().int().min(0).max(max)).optional().transform(value => value ?? fallback);
-export const historyPage = z.strictObject({ page: decimal(0, 100_000), perPage: decimal(30, 100).refine(value => value > 0) });
+const historyPage = z.strictObject({ page: decimal(0, 100_000), perPage: decimal(30, 100).refine(value => value > 0) });
 export function parseHistoryPage(value: unknown) {
   const parsed = historyPage.safeParse(value);
   if (!parsed.success) throw new IntegrationError(400, 'invalid_input', 'Invalid history pagination.');

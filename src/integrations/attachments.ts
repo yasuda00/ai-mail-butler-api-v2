@@ -3,7 +3,7 @@ import { fileTypeFromBuffer } from 'file-type';
 import { IntegrationError } from './errors.ts';
 import { extractAttachment } from './attachment-extraction.ts';
 
-export function attachmentLimit(name: string, fallback: number) {
+function attachmentLimit(name: string, fallback: number) {
   const value = process.env[name];
   if (value === undefined) return fallback;
   const n = Number(value);
@@ -66,7 +66,7 @@ export function deleteAttachment(userId: string, id: string) {
 }
 
 type Account = { execute: (name: string, args: Record<string, unknown>, beforeDispatch?: () => Promise<void>) => Promise<Record<string, unknown>> };
-export async function attachmentSource(account: Account, args: Record<string, unknown>) {
+async function attachmentSource(account: Account, args: Record<string, unknown>) {
   const message = await account.execute('get_message', { messageId: args.messageId, messageFormat: 'FULL_CONTENT' });
   const parts = Array.isArray(message.attachments) ? message.attachments : [];
   const matches = parts.filter(a => a && typeof a === 'object' && a.id === args.attachmentId);
