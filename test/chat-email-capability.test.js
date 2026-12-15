@@ -165,13 +165,13 @@ test('the same saved chat sees newly verified Gmail links without changing store
     const events = [...modelText.map(content => ({ delta: { content }, finish_reason: null })), { delta: {}, finish_reason: 'stop' }];
     return new Response(events.map(choice => `data: ${JSON.stringify({ id: 'fixture', model: 'example/model', created: 0, object: 'chat.completion.chunk', choices: [{ index: 0, ...choice }] })}\n\n`).join(''), { headers: { 'Content-Type': 'text/event-stream' } });
   };
-  const notice = 'Live Gmail is unavailable for this turn. Check Gmail in Settings, then ask again in this chat.';
   const result = await send('Check my second latest email');
   assert.ok(!modelRequest.tools?.length);
-  assert.deepEqual(result, [{ type: 'text', text: notice }, { type: 'done', truncated: false }]);
+  assert.equal(result.filter(event => event.type === 'text').map(event => event.text).join(''), toolText.join(''));
+  assert.deepEqual(result.filter(event => event.type !== 'text'), [{ type: 'done', truncated: false }]);
   const saved = await memoryStore.listMessages({ threadId: row.id, resourceId: caller.userId });
   assert.deepEqual(saved.messages.map(({ role, content }) => [role, content.parts.filter(p => p.type === 'text').map(p => p.text).join('')]), [
-    ['user', 'Check my second latest email'], ['assistant', notice],
+    ['user', 'Check my second latest email'], ['assistant', toolText.join('')],
   ]);
   modelText = ['Here is the saved ', 'summary: 2 < 3', ' and `get_thread` is just a name. ', 'Symbol: <'];
   const followUp = await send('Discuss the saved conversation');
@@ -252,15 +252,15 @@ test('the same saved chat sees newly verified Gmail links without changing store
   const beforeDisconnectTurn = [ownershipReads, profileReads];
   modelText = ['<|to', 'ol_call>call:search_threads{mailbox:<|"|>first@example.test<|"|>,pageSize:2,query:<|"|>label:inbox<|"|>}<tool_call|>',
     '<|tool_call>call:search_threads{mailbox:<|"|>new@example.test<|"|>}<tool_call|>'];
-  const disconnectedNotice = 'Gmail is disconnected. Reconnect it in Settings to check new emails.';
   const disconnectedReply = await send('Check my latest emails', general);
   assert.ok(!modelRequest.tools?.length);
   assert.deepEqual([ownershipReads, profileReads], beforeDisconnectTurn);
-  assert.deepEqual(disconnectedReply, [{ type: 'text', text: disconnectedNotice }, { type: 'done', truncated: false }]);
+  assert.equal(disconnectedReply.filter(event => event.type === 'text').map(event => event.text).join(''), modelText.join(''));
+  assert.deepEqual(disconnectedReply.filter(event => event.type !== 'text'), [{ type: 'done', truncated: false }]);
   const disconnectedMessages = await memoryStore.listMessages({ threadId: generalStoredId, resourceId: caller.userId });
-  assert.equal(disconnectedMessages.messages.at(-1).content.parts.filter(p => p.type === 'text').map(p => p.text).join(''), disconnectedNotice);
+  assert.equal(disconnectedMessages.messages.at(-1).content.parts.filter(p => p.type === 'text').map(p => p.text).join(''), modelText.join(''));
   await getChatHistory({ query: {}, params: general }, history);
-  assert.equal(history.body.messages.at(-1).parts[0].text, disconnectedNotice);
+  assert.equal(history.body.messages.at(-1).parts[0].text, modelText.join(''));
   assert.deepEqual((await storedGeneral()).metadata, boundMetadata);
 
   // Simulate the former chat deadline without waiting 90 seconds.
