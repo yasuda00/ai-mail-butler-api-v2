@@ -5,7 +5,7 @@ import { IntegrationError } from './errors.ts';
 import { sealProviderKey, unsealProviderKey } from './provider-key.ts';
 
 export const geminiBaseUrl = 'https://generativelanguage.googleapis.com/v1beta';
-export const geminiKeySchema = z.string().min(16).max(256).regex(/^[A-Za-z0-9_-]+$/);
+export const geminiKeySchema = z.string().min(16).max(256).regex(/^[A-Za-z0-9_.-]+$/);
 export const geminiModelSchema = z.string().max(100).regex(/^gemini-[a-z0-9][a-z0-9.-]*$/);
 const unavailable = () => new IntegrationError(502, 'gemini_unavailable', 'Gemini could not complete this request. Check your key, model, and quota.');
 const changed = () => new IntegrationError(409, 'key_changed', 'Gemini settings changed. Send a new message.');
