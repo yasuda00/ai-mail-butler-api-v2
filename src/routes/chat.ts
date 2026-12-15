@@ -160,6 +160,7 @@ async function streamChatUnlocked(input: z.infer<typeof chatInput>, res: Respons
     signal.throwIfAborted();
     res.end(JSON.stringify({ type: 'done', truncated: reason === 'length' }) + '\n');
   } catch (err) {
+    console.error('[chat.failed]', err instanceof Error ? err.stack ?? err.message : String(err));
     controller.abort();
     if (!res.headersSent && !res.destroyed) throw err;
     fail(deadline.aborted ? 'stream_incomplete' : err instanceof IntegrationError && err.code === 'gmail_conversation_mismatch' ? err.code : undefined);
