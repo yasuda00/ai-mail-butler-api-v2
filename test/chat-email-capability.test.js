@@ -264,7 +264,7 @@ test('the same saved chat sees newly verified Gmail links without changing store
   assert.equal(history.body.messages.at(-1).parts[0].text, disconnectedNotice);
   assert.deepEqual((await storedGeneral()).metadata, boundMetadata);
 
-  // Hold the stream open past the deadline without contacting either provider.
+  // Simulate the former chat deadline without waiting 90 seconds.
   const deadline = new AbortController();
   const originalTimeout = AbortSignal.timeout;
   t.mock.method(AbortSignal, 'timeout', ms => ms === 90_000 ? deadline.signal : originalTimeout(ms));
@@ -274,7 +274,7 @@ test('the same saved chat sees newly verified Gmail links without changing store
       yield { type: 'text-delta', payload: { text: 'Partial answer' } };
       paused.resolve();
       await release.promise;
-      yield { type: 'text-delta', payload: { text: 'Too late' } };
+      yield { type: 'text-delta', payload: { text: 'Still streaming' } };
     })(),
     finishReason: Promise.resolve('stop'), consumeStream: async () => {},
   }));
@@ -282,8 +282,11 @@ test('the same saved chat sees newly verified Gmail links without changing store
   await Promise.race([paused.promise, run.then(() => assert.fail('Expected a held stream'))]);
   try {
     deadline.abort(new DOMException('Test timeout', 'TimeoutError'));
-    assert.equal(res.writableEnded, true);
-    assert.equal(res.chunks.at(-1).code, 'stream_incomplete');
+    assert.ok(!res.writableEnded);
   } finally { release.resolve(); await run; }
-  assert.deepEqual(res.chunks.map(event => event.type), ['text', 'error']);
+  assert.deepEqual(res.chunks, [
+    { type: 'text', text: 'Partial answer' },
+    { type: 'text', text: 'Still streaming' },
+    { type: 'done', truncated: false },
+  ]);
 });

@@ -46,8 +46,7 @@ async function streamChatUnlocked(input: z.infer<typeof chatInput>, res: Respons
   const disconnect = () => abort('client_disconnected');
   res.once('close', disconnect);
   if (res.destroyed) disconnect();
-  const deadline = AbortSignal.timeout(90_000);
-  const signal = AbortSignal.any([controller.signal, deadline]);
+  const signal = controller.signal;
   let stream: Awaited<ReturnType<typeof agent.stream>> | undefined;
   let poll: ReturnType<typeof setInterval> | undefined;
   async function emit(type: string, fields = {}) {
@@ -59,14 +58,6 @@ async function streamChatUnlocked(input: z.infer<typeof chatInput>, res: Respons
     res.end(JSON.stringify({ type: 'error', ...(code ? { code } : {}),
       message: 'The reply did not finish. If a Gmail change may have started, check Gmail before retrying.' }) + '\n');
   }
-  const timedOut = () => {
-    abortCause ??= 'chat_deadline';
-    console.error('[chat.abort]', JSON.stringify({ cause: abortCause, stage, elapsedMs: Date.now() - startedAt }));
-    if (res.destroyed) return;
-    if (res.headersSent) fail('stream_incomplete');
-    else res.status(504).json({ code: 'stream_incomplete', error: 'Chat took too long.' });
-  };
-  deadline.addEventListener('abort', timedOut, { once: true });
   try {
     signal.throwIfAborted();
     stage = 'session_check';
@@ -202,18 +193,17 @@ async function streamChatUnlocked(input: z.infer<typeof chatInput>, res: Respons
     signal.throwIfAborted();
     res.end(JSON.stringify({ type: 'done', truncated: reason === 'length' }) + '\n');
   } catch (err) {
-    abortCause ??= deadline.aborted ? 'chat_deadline' : signal.aborted ? 'signal_aborted' : 'request_failed';
+    abortCause ??= signal.aborted ? 'signal_aborted' : 'request_failed';
     console.error('[chat.failed]', JSON.stringify({ cause: abortCause, stage, elapsedMs: Date.now() - startedAt,
       error: err instanceof Error ? err.stack ?? err.message : String(err) }));
     abort('request_failed');
     if (!res.headersSent && !res.destroyed) throw err;
-    fail(deadline.aborted ? 'stream_incomplete' : err instanceof IntegrationError && err.code === 'gmail_conversation_mismatch' ? err.code : undefined);
+    fail(err instanceof IntegrationError && err.code === 'gmail_conversation_mismatch' ? err.code : undefined);
   } finally {
     if (poll) clearInterval(poll);
     liveRuns.delete(controller);
     if (signal.aborted) await stream?.consumeStream().catch(() => {});
     if (stream && await stream.finishReason.catch(() => undefined) === 'suspended') await discardChatRun(stream.runId).catch(() => {});
-    deadline.removeEventListener('abort', timedOut);
     res.off('close', disconnect);
     if (res.headersSent && !res.destroyed && !res.writableEnded) res.end();
   }
