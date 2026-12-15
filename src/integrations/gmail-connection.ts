@@ -278,12 +278,29 @@ export async function mailbox(userId: string, requestedAccountId?: string, guard
     }
     await guard?.();
     await beforeDispatch?.();
+    const logDownload = name === 'download_attachment';
+    const startedAt = Date.now();
+    let stage = 'provider_execute';
+    let outcome: string | undefined;
     try {
       const result = await session.execute(call.slug, call.args);
-      if (result.resultType !== 'completed' || result.error || !result.logId) throw new IntegrationError(409, 'gmail_result_unverified', 'Gmail did not return a verified result. Check Gmail before retrying any write.');
+      if (result.resultType !== 'completed' || result.error || !result.logId) {
+        outcome = result.resultType === 'blocked' ? 'blocked' : result.resultType !== 'completed' || result.error ? 'tool_failed' : 'missing_log_id';
+        throw new IntegrationError(409, 'gmail_result_unverified', 'Gmail did not return a verified result. Check Gmail before retrying any write.');
+      }
+      stage = 'verify_access';
       await assertOwned();
-      return gmailData(name, result.data, args);
+      stage = 'normalize_download_link';
+      const data = gmailData(name, result.data, args);
+      if (logDownload) console.info('[attachment.download]', JSON.stringify({ stage: 'link_ready', elapsedMs: Date.now() - startedAt }));
+      return data;
     } catch (error) {
+      if (logDownload) {
+        const code = error instanceof ComposioToolInputRequiredError ? 'gmail_provider_approval_required'
+          : error instanceof IntegrationError ? error.code : 'gmail_result_unverified';
+        const providerStatus = stage === 'provider_execute' ? providerHttpStatus(error) : undefined;
+        console.warn('[attachment.download]', JSON.stringify({ stage, code, outcome, providerStatus, elapsedMs: Date.now() - startedAt }));
+      }
       if (error instanceof ComposioToolInputRequiredError) throw new IntegrationError(409, 'gmail_provider_approval_required', 'Provider approval is required. This adapter cannot forward the required approval; the action was not approved.');
       if (error instanceof IntegrationError) throw error;
       throw new IntegrationError(502, 'gmail_result_unverified', 'Gmail did not return a verified result. Check Gmail before retrying any write.');
