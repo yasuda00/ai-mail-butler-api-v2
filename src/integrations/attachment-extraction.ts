@@ -66,11 +66,22 @@ export async function extractAttachment(bytes: Buffer, mimeType: string): Promis
       child.kill();
       if (error) reject(error); else resolve(result!);
     };
-    const timer = setTimeout(() => finish(new IntegrationError(422, 'attachment_timeout', 'Local attachment extraction exceeded its time limit.')), timeoutMs);
+    const startedAt = Date.now();
+    let phase = 'parser_start';
+    let page: number | undefined;
+    const timer = setTimeout(() => {
+      console.warn('[attachment.extract_timeout]', JSON.stringify({ phase, page, elapsedMs: Date.now() - startedAt }));
+      finish(new IntegrationError(422, 'attachment_timeout', 'Local attachment extraction exceeded its time limit.'));
+    }, timeoutMs);
     child.on('error', () => finish(new IntegrationError(503, 'attachment_parser_unavailable', 'Local attachment parser could not start.')));
     child.on('exit', () => finish(new IntegrationError(422, 'attachment_resource_limit', 'Attachment parser stopped or exceeded its resource limit.')));
     child.on('message', (message: unknown) => {
-      const response = message as { result?: Extraction; code?: string; message?: string };
+      const response = message as { progress?: string; page?: number; result?: Extraction; code?: string; message?: string };
+      if (response?.progress && ['pdf_open', 'pdf_text', 'pdf_render', 'ocr_init', 'ocr_recognize'].includes(response.progress)) {
+        phase = response.progress;
+        page = response.page;
+        return;
+      }
       if (response?.result && typeof response.result.text === 'string' && response.result.text.length <= cap
         && typeof response.result.truncated === 'boolean') finish(undefined, response.result);
       else finish(new IntegrationError(422, response?.code ?? 'attachment_invalid', response?.message ?? 'Attachment could not be extracted.'));
@@ -137,8 +148,10 @@ async function parse(job: Job): Promise<Extraction> {
     text += part.slice(0, room);
   };
   let ocr: Awaited<ReturnType<typeof import('tesseract.js')['createWorker']>> | undefined;
-  const recognize = async (image: Buffer): Promise<string> => {
+  const progress = (phase: string, page?: number) => parentPort!.postMessage({ progress: phase, page });
+  const recognize = async (image: Buffer, page?: number): Promise<string> => {
     if (!ocr) {
+      progress('ocr_init', page);
       const bundled = !job.langPath && job.language === 'eng'
         ? createRequire(import.meta.url)('@tesseract.js-data/eng') as { langPath: string; gzip: boolean }
         : undefined;
@@ -154,8 +167,14 @@ async function parse(job: Job): Promise<Extraction> {
         }
       }
       const { createWorker } = await import('tesseract.js');
-      ocr = await createWorker(job.language, 1, { langPath, gzip, cacheMethod: 'none' });
+      // Tesseract can leave createWorker pending when language load or initialization fails.
+      const startup = Promise.withResolvers<never>();
+      ocr = await Promise.race([startup.promise, createWorker(job.language, 1, {
+        langPath, gzip, cacheMethod: 'none', errorHandler: () => startup.reject(
+          new IntegrationError(422, 'attachment_ocr_failed', 'The local OCR engine failed to initialize.')),
+      })]);
     }
+    progress('ocr_recognize', page);
     return (await ocr.recognize(image)).data.text;
   };
   try {
@@ -176,6 +195,7 @@ async function parse(job: Job): Promise<Extraction> {
       const { default: mammoth } = await import('mammoth');
       append((await mammoth.extractRawText({ buffer: bytes })).value);
     } else if (job.mimeType === 'application/pdf') {
+      progress('pdf_open');
       const canvas = await import('@napi-rs/canvas');
       Object.assign(globalThis, { DOMMatrix: canvas.DOMMatrix, ImageData: canvas.ImageData, Path2D: canvas.Path2D });
       const pdfjs = await import('pdfjs-dist/legacy/build/pdf.mjs');
@@ -194,11 +214,13 @@ async function parse(job: Job): Promise<Extraction> {
           fail('attachment_encrypted', 'Encrypted PDF attachments are not supported.');
         }
         for (let n = 1; n <= Math.min(pdf.numPages, 100); n++) {
+          progress('pdf_text', n);
           const page = await pdf.getPage(n);
           const content = await page.getTextContent();
           const extracted = content.items.map(item => 'str' in item ? item.str + (item.hasEOL ? '\n' : ' ') : '').join('');
           if (extracted.trim()) append(extracted + '\n');
           else {
+            progress('pdf_render', n);
             const original = page.getViewport({ scale: 1 });
             const scale = Math.min(2, Math.sqrt(maxPixels / (original.width * original.height)));
             const viewport = page.getViewport({ scale });
@@ -207,7 +229,7 @@ async function parse(job: Job): Promise<Extraction> {
             }
             const surface = canvas.createCanvas(Math.floor(viewport.width), Math.floor(viewport.height));
             await page.render({ canvasContext: surface.getContext('2d') as any, viewport, canvas: surface as any }).promise;
-            append(await recognize(surface.toBuffer('image/png')) + '\n');
+            append(await recognize(surface.toBuffer('image/png'), n) + '\n');
           }
           page.cleanup();
           if (text.length >= job.cap) { truncated ||= n < pdf.numPages; break; }
@@ -239,7 +261,10 @@ if (isMainThread && process.argv.includes(childMarker)) {
       clearInterval(watchdog);
       process.send?.(result, () => process.exit(0));
     };
-    worker.once('message', send);
+    worker.on('message', result => {
+      if (result?.progress) process.send?.(result);
+      else send(result);
+    });
     worker.once('error', () => send({ code: 'attachment_resource_limit', message: 'Attachment parser failed or exceeded its resource limit.' }));
     worker.once('exit', code => { if (code) process.exit(1); });
   });
