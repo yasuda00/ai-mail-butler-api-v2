@@ -186,8 +186,14 @@ async function streamChatUnlocked(input: z.infer<typeof chatInput>, res: Respons
       }
     }
     await assertCurrent();
+    stage = 'stream_finish';
     const reason = await stream.finishReason;
-    if (reason !== 'stop' && reason !== 'length') throw new Error('Chat did not finish.');
+    if (reason !== 'stop' && reason !== 'length') {
+      const finishReason = typeof reason === 'string' && ['tool-calls', 'content-filter', 'error', 'other', 'unknown', 'suspended', 'tripwire', 'retry'].includes(reason)
+        ? reason : 'unrecognized';
+      console.error('[chat.unexpected_finish]', JSON.stringify({ finishReason, provider: input.provider ?? 'openrouter', elapsedMs: Date.now() - startedAt }));
+      throw new Error('Chat did not finish.');
+    }
     signal.throwIfAborted();
     res.end(JSON.stringify({ type: 'done', truncated: reason === 'length' }) + '\n');
   } catch (err) {
