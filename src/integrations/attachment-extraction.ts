@@ -1,4 +1,5 @@
 import { fork } from 'node:child_process';
+import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { isAbsolute, join } from 'node:path';
 import { stat } from 'node:fs/promises';
@@ -138,17 +139,22 @@ async function parse(job: Job): Promise<Extraction> {
   let ocr: Awaited<ReturnType<typeof import('tesseract.js')['createWorker']>> | undefined;
   const recognize = async (image: Buffer): Promise<string> => {
     if (!ocr) {
-      if (!job.langPath || !isAbsolute(job.langPath)) {
+      const bundled = !job.langPath && job.language === 'eng'
+        ? createRequire(import.meta.url)('@tesseract.js-data/eng') as { langPath: string; gzip: boolean }
+        : undefined;
+      const langPath = job.langPath || bundled?.langPath;
+      const gzip = bundled?.gzip ?? false;
+      if (!langPath || !isAbsolute(langPath)) {
         fail('attachment_ocr_unconfigured', 'OCR requires MAIL_BUTLER_OCR_LANG_PATH pointing to local language data.');
       }
       for (const language of job.language.split('+')) {
-        const data = await stat(join(job.langPath!, `${language}.traineddata`)).catch(() => undefined);
+        const data = await stat(join(langPath!, `${language}.traineddata${gzip ? '.gz' : ''}`)).catch(() => undefined);
         if (!data?.isFile() || data.size > 32 * 1024 * 1024) {
           fail('attachment_ocr_unconfigured', 'OCR local language data is missing or exceeds its size limit.');
         }
       }
       const { createWorker } = await import('tesseract.js');
-      ocr = await createWorker(job.language, 1, { langPath: job.langPath, gzip: false, cacheMethod: 'none' });
+      ocr = await createWorker(job.language, 1, { langPath, gzip, cacheMethod: 'none' });
     }
     return (await ocr.recognize(image)).data.text;
   };
