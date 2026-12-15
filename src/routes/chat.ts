@@ -167,10 +167,15 @@ async function streamChatUnlocked(input: z.infer<typeof chatInput>, res: Respons
         case 'text-delta': await emit('text', { text: chunk.payload.text }); break;
         case 'tool-call':
         case 'tool-result':
-        case 'tool-error':
+        case 'tool-error': {
+          const result = chunk.type === 'tool-result' ? chunk.payload.result : undefined;
+          const analysisFailed = chunk.payload.toolName === 'analyze_attachment' && result && typeof result === 'object' &&
+            'results' in result && Array.isArray(result.results) && result.results.some(
+              (item: { state?: string } | null) => item?.state === 'failed' || item?.state === 'unavailable');
           await emit('tool', { id: chunk.payload.toolCallId, name: chunk.payload.toolName,
-            status: chunk.type === 'tool-call' ? 'running' : chunk.type === 'tool-error' || chunk.payload.isError ? 'failed' : 'completed' });
+            status: chunk.type === 'tool-call' ? 'running' : chunk.type === 'tool-error' || chunk.payload.isError || analysisFailed ? 'failed' : 'completed' });
           break;
+        }
         case 'tool-call-approval':
         case 'tool-call-suspended':
           abort('mastra_suspended');

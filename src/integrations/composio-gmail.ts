@@ -110,7 +110,7 @@ function normalizeMessage(value: unknown, bodyRequested: boolean) {
   const oversized = htmlSource.length > 1_000_000 || (plain?.length ?? 0) > 1_000_000;
   // html-to-text parses locally; no browser, resource loading, or remote requests.
   const readable = plain || (htmlSource && !oversized ? convert(htmlSource, { wordwrap: false, limits: { maxInputLength: 1_000_000, maxDepth: 20 }, selectors: [{ selector: 'img', format: 'skip' }] }) : plain);
-  const listedAttachments = array(m.attachmentList ?? m.attachments).map(value => {
+  const listedAttachments = array(m.attachmentList ?? m.attachment_list ?? m.attachments).map(value => {
     const a = record(value);
     return { id: a.attachmentId ?? a.attachment_id ?? a.id, filename: a.filename ?? a.fileName, mimeType: a.mimeType ?? a.mime_type, size: a.size ?? a.sizeBytes };
   });
@@ -128,6 +128,15 @@ function normalizeMessage(value: unknown, bodyRequested: boolean) {
     sourceContentHash: createHash('sha256').update(JSON.stringify([plain, htmlSource])).digest('hex'),
     omittedContent: Boolean(m.omittedContent) || (bodyRequested && (incomplete || oversized || typeof readable !== 'string')),
   };
+}
+
+export function attachmentDownloadUrl(value: unknown) {
+  const url = typeof value === 'string' && value.length <= 8192 ? URL.parse(value) : null;
+  if (!url || url.protocol !== 'https:' || url.username || url.password || url.port || url.hash) return null;
+  const s3 = /^(?:[a-z0-9.-]+\.)?s3(?:[.-][a-z0-9-]+)?\.amazonaws\.com$/.test(url.hostname);
+  const signedR2 = /^(?:[a-z0-9-]+\.)?[a-f0-9]{32}\.r2\.cloudflarestorage\.com$/.test(url.hostname) &&
+    /^[a-f0-9]{64}$/.test(url.searchParams.get('X-Amz-Signature') ?? '');
+  return s3 || signedR2 ? url : null;
 }
 
 export function gmailData(name: string, raw: unknown, args?: Record<string, unknown>): Record<string, unknown> {
@@ -160,11 +169,8 @@ export function gmailData(name: string, raw: unknown, args?: Record<string, unkn
       if (typeof file.s3url !== 'string' || !file.s3url) {
         throw new IntegrationError(502, 'attachment_download_link_missing', 'Composio did not return an attachment download link.');
       }
-      const url = file.s3url.length <= 8192 ? URL.parse(file.s3url) : null;
-      if (!url || url.protocol !== 'https:' || url.username || url.password || url.port || url.hash ||
-          !(/^(?:[a-z0-9.-]+\.)?s3(?:[.-][a-z0-9-]+)?\.amazonaws\.com$/.test(url.hostname) ||
-            (/^(?:[a-z0-9-]+\.)?[a-f0-9]{32}\.r2\.cloudflarestorage\.com$/.test(url.hostname) &&
-              /^[a-f0-9]{64}$/.test(url.searchParams.get('X-Amz-Signature') ?? '')))) {
+      const url = attachmentDownloadUrl(file.s3url);
+      if (!url) {
         throw new IntegrationError(502, 'attachment_download_link_rejected', 'Composio returned an unsupported attachment download link.');
       }
       return { fileName: args?.fileName, downloadUrl: url.href };

@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { fileTypeFromBuffer } from 'file-type';
 import { IntegrationError } from './errors.ts';
 import { extractAttachment } from './attachment-extraction.ts';
+import { attachmentDownloadUrl } from './composio-gmail.ts';
 
 function attachmentLimit(name: string, fallback: number) {
   const value = process.env[name];
@@ -65,17 +66,21 @@ export function deleteAttachment(userId: string, id: string) {
 
 type Account = { execute: (name: string, args: Record<string, unknown>, beforeDispatch?: () => Promise<void>) => Promise<Record<string, unknown>> };
 async function attachmentSource(account: Account, args: Record<string, unknown>) {
-  const message = await account.execute('get_message', { messageId: args.messageId, messageFormat: 'FULL_CONTENT' });
+  const message = await account.execute('get_message', { messageId: args.messageId, messageFormat: 'PLAIN_TEXT' });
   const parts = Array.isArray(message.attachments) ? message.attachments : [];
-  const matches = parts.filter(a => a && typeof a === 'object' && a.id === args.attachmentId);
+  const byId = typeof args.attachmentId === 'string';
+  const matches = parts.filter(a => a && typeof a === 'object' && (byId ? a.id === args.attachmentId : a.filename === args.fileName));
   const part = matches[0];
-  if (message.id !== args.messageId || matches.length !== 1) {
+  if (message.id !== args.messageId || matches.length !== 1 || typeof part?.id !== 'string' || !/^[A-Za-z0-9_-]+={0,2}$/.test(part.id) || part.id.length > 2048) {
     const reason = message.id !== args.messageId ? 'message_id_mismatch'
-      : matches.length === 0 ? 'attachment_id_missing' : 'attachment_id_ambiguous';
+      : matches.length > 1 ? (byId ? 'attachment_id_ambiguous' : 'attachment_filename_ambiguous')
+      : matches.length === 0 ? (byId ? 'attachment_id_missing' : 'attachment_filename_missing') : 'attachment_id_unavailable';
     console.warn('[attachment.source_unverified]', JSON.stringify({ reason, attachmentCount: parts.length, matchCount: matches.length }));
-    throw new IntegrationError(409, 'attachment_source_unverified', 'Could not match the attachment ID to the Gmail message.');
+    throw new IntegrationError(409, 'attachment_source_unverified', matches.length > 1 && !byId && message.id === args.messageId
+      ? 'More than one attachment has this filename in the message. Use the exact attachment ID from a full message read to distinguish them.'
+      : 'Could not verify the requested attachment in the Gmail message. No attachment was downloaded for analysis.');
   }
-  return { messageId: args.messageId, attachmentId: args.attachmentId, fileName: typeof part.filename === 'string' && part.filename ? part.filename : args.fileName, mimeType: typeof part.mimeType === 'string' ? part.mimeType : undefined };
+  return { messageId: message.id, attachmentId: part.id, fileName: typeof part.filename === 'string' && part.filename ? part.filename : args.fileName, mimeType: typeof part.mimeType === 'string' ? part.mimeType : undefined };
 }
 export async function analyzeAttachment(account: Account, args: Record<string, unknown>, assertCurrent?: () => Promise<void>) {
   const startedAt = Date.now();
@@ -86,11 +91,10 @@ export async function analyzeAttachment(account: Account, args: Record<string, u
     stage = 'verify_access';
     await assertCurrent?.();
     stage = 'get_download_link';
-    const file = await account.execute('download_attachment', args, assertCurrent);
+    const file = await account.execute('download_attachment', { messageId: source.messageId, attachmentId: source.attachmentId, fileName: args.fileName }, assertCurrent);
     stage = 'validate_download_link';
-    const url = typeof file.downloadUrl === 'string' ? new URL(file.downloadUrl) : null;
-    // Only URLs returned by the strict Composio download normalizer can reach this boundary.
-    if (!url || url.protocol !== 'https:' || url.username || url.password || url.port || !/^(?:[a-z0-9.-]+\.)?s3(?:[.-][a-z0-9-]+)?\.amazonaws\.com$/.test(url.hostname)) throw new IntegrationError(502, 'attachment_download_invalid', 'Composio did not return a trusted attachment download.');
+    const url = attachmentDownloadUrl(file.downloadUrl);
+    if (!url) throw new IntegrationError(502, 'attachment_download_invalid', 'Composio did not return a trusted attachment download.');
     stage = 'fetch_download';
     const response = await fetch(url, { redirect: 'error', signal: AbortSignal.timeout(30_000), cache: 'no-store' });
     downloadStatus = response.status;
