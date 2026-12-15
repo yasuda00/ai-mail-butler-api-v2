@@ -69,7 +69,12 @@ async function attachmentSource(account: Account, args: Record<string, unknown>)
   const parts = Array.isArray(message.attachments) ? message.attachments : [];
   const matches = parts.filter(a => a && typeof a === 'object' && a.id === args.attachmentId);
   const part = matches[0];
-  if (message.id !== args.messageId || matches.length !== 1) throw new IntegrationError(409, 'attachment_source_unverified', 'Could not match the attachment ID to the Gmail message.');
+  if (message.id !== args.messageId || matches.length !== 1) {
+    const reason = message.id !== args.messageId ? 'message_id_mismatch'
+      : matches.length === 0 ? 'attachment_id_missing' : 'attachment_id_ambiguous';
+    console.warn('[attachment.source_unverified]', JSON.stringify({ reason, attachmentCount: parts.length, matchCount: matches.length }));
+    throw new IntegrationError(409, 'attachment_source_unverified', 'Could not match the attachment ID to the Gmail message.');
+  }
   return { messageId: args.messageId, attachmentId: args.attachmentId, fileName: typeof part.filename === 'string' && part.filename ? part.filename : args.fileName, mimeType: typeof part.mimeType === 'string' ? part.mimeType : undefined };
 }
 export async function analyzeAttachment(account: Account, args: Record<string, unknown>, assertCurrent?: () => Promise<void>) {
