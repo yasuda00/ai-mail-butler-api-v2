@@ -276,7 +276,7 @@ export async function mailbox(userId: string, requestedAccountId?: string, guard
       const attachments = [];
       for (const file of staged) {
         await guard?.();
-        attachments.push(await cfg.client.files.upload({ file, toolSlug: call.slug, toolkitSlug: cfg.toolkit }, timeout(signal, 30_000)));
+        attachments.push(await cfg.client.files.upload({ file, toolSlug: call.slug, toolkitSlug: cfg.toolkit }, signal ? { signal } : undefined));
       }
       call = gmailCall(name, { ...args, attachments });
       attachmentFiles(userId, ids);

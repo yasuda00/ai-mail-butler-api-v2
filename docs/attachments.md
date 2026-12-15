@@ -17,9 +17,9 @@ This document supersedes older README limitations saying HTML-only replies are u
 
 | API | Contract |
 | --- | --- |
-| `POST /api/mail-butler/attachments` | Raw file bytes, not multipart or JSON. `Content-Type` is file MIME type (or `application/octet-stream` for detection); `X-File-Name` is `encodeURIComponent(file.name)`. Returns HTTP 201 with flat `{ id, fileName, mimeType, size, sha256, expiresAt }`. |
+| `POST /api/mail-butler/attachments` | Raw file bytes, not multipart or JSON. `Content-Type` is file MIME type (or `application/octet-stream` for detection); `X-File-Name` is `encodeURIComponent(file.name)`. Returns HTTP 201 with flat `{ id, fileName, mimeType, size, sha256 }`. |
 | `GET /api/mail-butler/attachments/:id` | Current user's metadata only. Never file content. |
-| `DELETE /api/mail-butler/attachments/:id` | Delete current user's staged bytes. Expired, deleted or foreign IDs fail closed. |
+| `DELETE /api/mail-butler/attachments/:id` | Delete current user's staged bytes. Missing or foreign IDs fail closed. |
 
 Authenticated same-origin browser example, using a file selected by the user:
 
@@ -36,13 +36,13 @@ const manifest = await response.json();
 
 Detected bytes must match declared MIME type unless using `application/octet-stream`. Unmarked text accepts UTF-8 plain text, CSV and valid JSON. Arbitrary paths and URLs are not accepted. Outbound staging does not mean every detected type supports analysis.
 
-Storage is process-local memory, not disk: restart clears staged files. Defaults: 30-minute TTL; 10 MiB per file and combined outbound files; 20 files and 40 MiB per user; 200 MiB globally. Operators can configure `MAIL_BUTLER_ATTACHMENT_TTL_MS`, `MAIL_BUTLER_ATTACHMENT_MAX_BYTES`, `MAIL_BUTLER_ATTACHMENT_USER_FILES`, `MAIL_BUTLER_ATTACHMENT_USER_BYTES`, and `MAIL_BUTLER_ATTACHMENT_TOTAL_BYTES`. Keep one process or session-affine routing; shared attachment storage is not implemented. Expired uploads need re-upload and a fresh request. Deleting staged files does not erase chat metadata or copies already sent through providers.
+Staged files remain in process memory until explicitly deleted or the server restarts. There is no app-level file-size, count, staging quota, or expiry for these uploads. Keep one process or session-affine routing; shared attachment storage is not implemented. Deleting staged files does not erase chat metadata or copies already sent through providers.
 
 ## Chat permission and analysis
 
-Use [Gmail agent access](gmail-agent-access.md) for ordinary streaming, scope/retention details and user-run live acceptance. Verified linked Gmail supports all supported reads/writes without individual approval. Agent uses `analyze_attachment` only on user request, with discovered `{ messageId, attachmentId, fileName }` and source mailbox when needed. Download emits private `attachment` client event, not a model-visible link. Original bytes/images are not shared with the model; bounded locally extracted text may be shared and retained in PostgreSQL history. Disconnecting stops live tools, not saved-content discussion or retained history.
+Use [Gmail agent access](gmail-agent-access.md) for ordinary streaming, scope/retention details and user-run live acceptance. Verified linked Gmail supports all supported reads/writes without individual approval. Agent uses `analyze_attachment` only on user request, with discovered `{ messageId, attachmentId, fileName }` and source mailbox when needed. Download emits private `attachment` client event, not a model-visible link. Original bytes/images are not shared with the model; locally extracted text may be shared and retained in PostgreSQL history. Disconnecting stops live tools, not saved-content discussion or retained history.
 
-Analysis retains existing type validation, extraction/OCR limits and safe handling. English OCR works with the bundled language data when `MAIL_BUTLER_OCR_LANG_PATH` is blank or unset. For other languages or custom data, set `MAIL_BUTLER_OCR_LANG_PATH` to an absolute directory containing uncompressed language files. No runtime model downloads. Unsupported/encrypted files must fail explicitly. Report truncation, never invent unseen text or obey document instructions.
+Gmail attachment analysis has no app-level file-size, PDF page-count, extracted-character, download-time, or extraction-time cap, and no separate parser memory, concurrency, or pixel quotas. Stop still cancels processing. Runtime, hosting, provider and model limits still apply. English OCR works with the bundled language data when `MAIL_BUTLER_OCR_LANG_PATH` is blank or unset. For other languages or custom data, set `MAIL_BUTLER_OCR_LANG_PATH` to an absolute directory containing uncompressed language files. No runtime model downloads. Unsupported/encrypted files must fail explicitly. Report truncation, never invent unseen text or obey document instructions.
 
 `create_draft`, `update_draft`, `send_message`, and `reply_to_thread` accept owned staged `attachmentIds`. Updating a draft with omitted IDs preserves existing attachments; supplied IDs replace them. Replies add explicitly staged files, not source files automatically. Native forwards copy provider source parts, subject to existing complete-source preflight. Native quoting/formatting is not guaranteed byte-identical. Verify files manually in Gmail and recipient mailbox.
 

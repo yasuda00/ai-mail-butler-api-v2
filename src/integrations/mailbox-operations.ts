@@ -22,7 +22,7 @@ const changeValid = (v: { addLabelIds?: string[]; removeLabelIds?: string[] }) =
 const color = z.strictObject({ textColor: z.string().regex(/^#[0-9a-fA-F]{6}$/), backgroundColor: z.string().regex(/^#[0-9a-fA-F]{6}$/) });
 const read = (description: string, schema: z.ZodType<Record<string, unknown>>) => ({ description, schema, write: false });
 const write = (description: string, schema: z.ZodType<Record<string, unknown>>) => ({ description, schema, write: true });
-const attachment = z.strictObject({ ...message, attachmentId: opaque.regex(/^[A-Za-z0-9_-]+={0,2}$/), fileName: header(240).refine(s => !/[\\/]/.test(s) && s !== '.' && s !== '..') });
+const attachment = z.strictObject({ ...message, attachmentId: z.string().regex(/^[A-Za-z0-9_-]+={0,2}$/), fileName: z.string().refine(s => s.trim().length > 0 && !/[\x00-\x1f\x7f\\/]/.test(s) && s !== '.' && s !== '..') });
 export const operations = {
   search_threads: read('Search Gmail threads; use page token for more.', z.strictObject(page)),
   get_message: read('Read one message, including attachment metadata when present.', z.strictObject({ ...message, messageFormat: format })),

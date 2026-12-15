@@ -14,7 +14,7 @@ import { openRouterKeySchema } from '../integrations/openrouter-input.ts';
 import { geminiKeySchema, geminiStatus, removeGeminiKey, saveGeminiKey } from '../integrations/gemini.ts';
 import { clearChatReviews, resumeChat, streamChat } from './chat.ts';
 import { deleteChatThread, getChatHistory, listChatThreads } from './chat-history.ts';
-import { attachmentMaxBytes, attachmentManifests, stageAttachment, deleteAttachment } from '../integrations/attachments.ts';
+import { attachmentManifests, stageAttachment, deleteAttachment } from '../integrations/attachments.ts';
 
 const secret = z.strictObject({ key: openRouterKeySchema });
 const selection = z.strictObject({ model: z.string().min(1).max(180), endpoint: z.string().min(1).max(180) });
@@ -60,9 +60,9 @@ export function mountIntegrationRoutes(app: Express, origin: string) {
     res.locals.caller = { userId: data.user.id, sessionId: data.session.id } satisfies Caller;
     next();
   });
-  api.post('/attachments', raw({ type: () => true, limit: attachmentMaxBytes(), inflate: false }), async (req, res) => {
+  api.post('/attachments', raw({ type: () => true, limit: Infinity, inflate: false }), async (req, res) => {
     if (!Buffer.isBuffer(req.body)) throw new IntegrationError(400, 'attachment_body', 'Send raw file bytes.');
-    const fileName = requireData(z.string().min(1).max(540), req.headers['x-file-name']);
+    const fileName = requireData(z.string().min(1), req.headers['x-file-name']);
     let decoded: string;
     try { decoded = decodeURIComponent(fileName); } catch { throw new IntegrationError(400, 'attachment_filename', 'Invalid encoded filename.'); }
     const mimeType = requireData(z.string().min(1).max(180), req.headers['content-type']).split(';')[0]!.trim().toLowerCase();

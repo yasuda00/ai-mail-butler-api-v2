@@ -43,7 +43,7 @@ async function reviewBasis(name: Operation, args: Record<string, unknown>, exec:
     const attachments = data.attachments ?? [];
     const attachmentIds = data.attachmentIds ?? [];
     if (data.id !== args.messageId || !Array.isArray(attachments) || !Array.isArray(attachmentIds) || data.omittedContent ||
-        !attachments.every(a => typeof a?.filename === 'string' && a.filename.length > 0 && a.filename.length <= 240 && typeof a.mimeType === 'string' && a.mimeType.includes('/') && Number.isSafeInteger(a.size) && a.size >= 0) ||
+        !attachments.every(a => typeof a?.filename === 'string' && a.filename.length > 0 && typeof a.mimeType === 'string' && a.mimeType.includes('/') && Number.isSafeInteger(a.size) && a.size >= 0) ||
         typeof data.plaintextBody !== 'string') {
       throw new IntegrationError(409, 'gmail_forward_unreviewable', 'Open this message in Gmail. Mail Butler cannot review its complete forward payload.');
     }

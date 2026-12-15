@@ -131,7 +131,7 @@ function normalizeMessage(value: unknown, bodyRequested: boolean) {
 }
 
 export function attachmentDownloadUrl(value: unknown) {
-  const url = typeof value === 'string' && value.length <= 8192 ? URL.parse(value) : null;
+  const url = typeof value === 'string' ? URL.parse(value) : null;
   if (!url || url.protocol !== 'https:' || url.username || url.password || url.port || url.hash) return null;
   const s3 = /^(?:[a-z0-9.-]+\.)?s3(?:[.-][a-z0-9-]+)?\.amazonaws\.com$/.test(url.hostname);
   const signedR2 = /^(?:[a-z0-9-]+\.)?[a-f0-9]{32}\.r2\.cloudflarestorage\.com$/.test(url.hostname) &&
