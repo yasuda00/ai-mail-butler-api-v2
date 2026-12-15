@@ -68,19 +68,23 @@ type Account = { execute: (name: string, args: Record<string, unknown>, beforeDi
 async function attachmentSource(account: Account, args: Record<string, unknown>) {
   const message = await account.execute('get_message', { messageId: args.messageId, messageFormat: 'PLAIN_TEXT' });
   const parts = Array.isArray(message.attachments) ? message.attachments : [];
-  const byId = typeof args.attachmentId === 'string';
-  const matches = parts.filter(a => a && typeof a === 'object' && (byId ? a.id === args.attachmentId : a.filename === args.fileName));
+  const named = parts.filter(a => a && typeof a === 'object' && a.filename === args.fileName);
+  // Only use the model-supplied ID to disambiguate identical filenames.
+  const matches = named.length > 1 ? named.filter(a => typeof args.attachmentId === 'string' && a.id === args.attachmentId) : named;
   const part = matches[0];
-  if (message.id !== args.messageId || matches.length !== 1 || typeof part?.id !== 'string' || !/^[A-Za-z0-9_-]+={0,2}$/.test(part.id) || part.id.length > 2048) {
+  const validId = typeof part?.id === 'string' && part.id.length <= 2048 && /^[A-Za-z0-9_-]+={0,2}$/.test(part.id);
+  const uniqueId = validId && parts.filter(a => a && typeof a === 'object' && a.id === part.id).length === 1;
+  if (message.id !== args.messageId || matches.length !== 1 || !uniqueId) {
     const reason = message.id !== args.messageId ? 'message_id_mismatch'
-      : matches.length > 1 ? (byId ? 'attachment_id_ambiguous' : 'attachment_filename_ambiguous')
-      : matches.length === 0 ? (byId ? 'attachment_id_missing' : 'attachment_filename_missing') : 'attachment_id_unavailable';
-    console.warn('[attachment.source_unverified]', JSON.stringify({ reason, attachmentCount: parts.length, matchCount: matches.length }));
-    throw new IntegrationError(409, 'attachment_source_unverified', matches.length > 1 && !byId && message.id === args.messageId
+      : named.length === 0 ? 'attachment_filename_missing'
+      : matches.length !== 1 ? 'attachment_filename_ambiguous'
+      : validId ? 'attachment_id_ambiguous' : 'attachment_id_unavailable';
+    console.warn('[attachment.source_unverified]', JSON.stringify({ reason, attachmentCount: parts.length, filenameMatchCount: named.length, matchCount: matches.length }));
+    throw new IntegrationError(409, 'attachment_source_unverified', reason === 'attachment_filename_ambiguous'
       ? 'More than one attachment has this filename in the message. Use the exact attachment ID from a full message read to distinguish them.'
       : 'Could not verify the requested attachment in the Gmail message. No attachment was downloaded for analysis.');
   }
-  return { messageId: message.id, attachmentId: part.id, fileName: typeof part.filename === 'string' && part.filename ? part.filename : args.fileName, mimeType: typeof part.mimeType === 'string' ? part.mimeType : undefined };
+  return { messageId: message.id, attachmentId: part.id, fileName: part.filename, mimeType: typeof part.mimeType === 'string' ? part.mimeType : undefined };
 }
 export async function analyzeAttachment(account: Account, args: Record<string, unknown>, assertCurrent?: () => Promise<void>) {
   const startedAt = Date.now();
@@ -91,7 +95,7 @@ export async function analyzeAttachment(account: Account, args: Record<string, u
     stage = 'verify_access';
     await assertCurrent?.();
     stage = 'get_download_link';
-    const file = await account.execute('download_attachment', { messageId: source.messageId, attachmentId: source.attachmentId, fileName: args.fileName }, assertCurrent);
+    const file = await account.execute('download_attachment', { messageId: source.messageId, attachmentId: source.attachmentId, fileName: source.fileName }, assertCurrent);
     stage = 'validate_download_link';
     const url = attachmentDownloadUrl(file.downloadUrl);
     if (!url) throw new IntegrationError(502, 'attachment_download_invalid', 'Composio did not return a trusted attachment download.');
