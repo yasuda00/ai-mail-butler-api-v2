@@ -131,7 +131,9 @@ function normalizeMessage(value: unknown, bodyRequested: boolean) {
 }
 
 export function gmailData(name: string, raw: unknown, args?: Record<string, unknown>): Record<string, unknown> {
-  const unexpected = () => new IntegrationError(502, 'gmail_result_unverified', 'Composio returned an unexpected Gmail result. Check Gmail before retrying any write.');
+  const unexpected = () => name === 'download_attachment'
+    ? new IntegrationError(502, 'attachment_download_payload_invalid', 'Composio returned an invalid attachment download response.')
+    : new IntegrationError(502, 'gmail_result_unverified', 'Composio returned an unexpected Gmail result. Check Gmail before retrying any write.');
   let data = record(raw);
   for (let layer = 0; layer < 3; layer++) {
     if (data.successful === false || data.error) throw unexpected();
@@ -155,9 +157,16 @@ export function gmailData(name: string, raw: unknown, args?: Record<string, unkn
     case 'get_message': return identified(normalizeMessage(data.message ?? data, bodyRequested));
     case 'download_attachment': {
       const file = record(data.file);
-      const url = typeof file.s3url === 'string' && file.s3url.length <= 8192 ? URL.parse(file.s3url) : null;
+      if (typeof file.s3url !== 'string' || !file.s3url) {
+        throw new IntegrationError(502, 'attachment_download_link_missing', 'Composio did not return an attachment download link.');
+      }
+      const url = file.s3url.length <= 8192 ? URL.parse(file.s3url) : null;
       if (!url || url.protocol !== 'https:' || url.username || url.password || url.port || url.hash ||
-          !/^(?:[a-z0-9.-]+\.)?s3(?:[.-][a-z0-9-]+)?\.amazonaws\.com$/.test(url.hostname)) throw unexpected();
+          !(/^(?:[a-z0-9.-]+\.)?s3(?:[.-][a-z0-9-]+)?\.amazonaws\.com$/.test(url.hostname) ||
+            (/^(?:[a-z0-9-]+\.)?[a-f0-9]{32}\.r2\.cloudflarestorage\.com$/.test(url.hostname) &&
+              /^[a-f0-9]{64}$/.test(url.searchParams.get('X-Amz-Signature') ?? '')))) {
+        throw new IntegrationError(502, 'attachment_download_link_rejected', 'Composio returned an unsupported attachment download link.');
+      }
       return { fileName: args?.fileName, downloadUrl: url.href };
     }
     case 'get_draft': return identified({ ...normalizeMessage(data.message ?? data, bodyRequested), id: data.id ?? data.draftId });
