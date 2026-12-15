@@ -42,23 +42,23 @@ async function reviewBasis(name: Operation, args: Record<string, unknown>, exec:
     const data = await exec('get_message', { messageId: args.messageId, messageFormat: 'FULL_CONTENT' });
     const attachments = data.attachments ?? [];
     const attachmentIds = data.attachmentIds ?? [];
-    if (data.id !== args.messageId || !Array.isArray(attachments) || attachments.length > 15 || !Array.isArray(attachmentIds) || attachmentIds.length > 15 || data.omittedContent ||
+    if (data.id !== args.messageId || !Array.isArray(attachments) || !Array.isArray(attachmentIds) || data.omittedContent ||
         !attachments.every(a => typeof a?.filename === 'string' && a.filename.length > 0 && a.filename.length <= 240 && typeof a.mimeType === 'string' && a.mimeType.includes('/') && Number.isSafeInteger(a.size) && a.size >= 0) ||
-        typeof data.plaintextBody !== 'string' || data.plaintextBody.length > 8500) {
+        typeof data.plaintextBody !== 'string') {
       throw new IntegrationError(409, 'gmail_forward_unreviewable', 'Open this message in Gmail. Mail Butler cannot review its complete forward payload.');
     }
     return { original: bounded(data), sourceContentHash: data.sourceContentHash, note: 'Composio copies the original message parts, including attachments shown here. MIME structure and attachment metadata may change. This preview is readable text, not byte-identical output.' };
   }
   if (name === 'update_draft') {
     const data = await exec('get_draft', { draftId: args.draftId, messageFormat: 'PLAIN_TEXT' });
-    if (data.id !== args.draftId || data.omittedContent || typeof data.plaintextBody !== 'string' || data.plaintextBody.length > 8500 || !Array.isArray(data.attachments) || data.attachments.length > 15) throw new IntegrationError(409, 'gmail_draft_unreviewable', 'The current draft could not be verified.');
+    if (data.id !== args.draftId || data.omittedContent || typeof data.plaintextBody !== 'string' || !Array.isArray(data.attachments)) throw new IntegrationError(409, 'gmail_draft_unreviewable', 'The current draft could not be verified.');
     return { currentDraft: bounded(data) };
   }
   if (args.threadId && typeof args.threadId === 'string') {
     const data = await exec('get_thread', { threadId: args.threadId });
     const messages = Array.isArray(data.messages) ? data.messages : [];
     const ids = messages.map(m => m?.id);
-    if (data.id !== args.threadId || data.omittedContent || !ids.length || ids.length !== data.messageCount || ids.length > 50 || new Set(ids).size !== ids.length || !ids.every(id => typeof id === 'string')) {
+    if (data.id !== args.threadId || data.omittedContent || !ids.length || ids.length !== data.messageCount || new Set(ids).size !== ids.length || !ids.every(id => typeof id === 'string')) {
       throw new IntegrationError(409, 'gmail_thread_unreviewable', 'Could not verify the entire thread and its targets.');
     }
 
@@ -78,8 +78,8 @@ async function reviewBasis(name: Operation, args: Record<string, unknown>, exec:
     const { timestamp } = latest;
     if (timestamp === delivered[1]?.timestamp) throw unreviewable();
     const m = await exec('get_message', { messageId: latest.m.id, messageFormat: 'FULL_CONTENT' });
-    if (m.id !== latest.m.id || m.threadId !== args.threadId || m.omittedContent || !Array.isArray(m.attachments) || m.attachments.length > 15 ||
-        typeof m.plaintextBody !== 'string' || m.plaintextBody.length > 8500 ||
+    if (m.id !== latest.m.id || m.threadId !== args.threadId || m.omittedContent || !Array.isArray(m.attachments) ||
+        typeof m.plaintextBody !== 'string' ||
         typeof m.sender !== 'string' || !m.sender || m.sender.length > 1000 || typeof m.subject !== 'string' || !m.subject || m.subject.length > 300 ||
         typeof m.rfcMessageId !== 'string' || !/^<[^<>\s]+>$/.test(m.rfcMessageId) || m.rfcMessageId.length > 998) throw unreviewable();
     return { ...targets, sourceContentHash: m.sourceContentHash, subject: /^re:/i.test(m.subject) ? m.subject : `Re: ${m.subject}`,

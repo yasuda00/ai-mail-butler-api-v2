@@ -126,7 +126,7 @@ function normalizeMessage(value: unknown, bodyRequested: boolean) {
     attachmentIds: m.attachmentIds, completePlaintext: !incomplete && !html && typeof plain === 'string' && !m.omittedContent,
     bodyConvertedFromHtml: !plain && Boolean(htmlSource),
     sourceContentHash: createHash('sha256').update(JSON.stringify([plain, htmlSource])).digest('hex'),
-    omittedContent: Boolean(m.omittedContent) || (bodyRequested && (incomplete || oversized || typeof readable !== 'string' || readable.length > 8500)),
+    omittedContent: Boolean(m.omittedContent) || (bodyRequested && (incomplete || oversized || typeof readable !== 'string')),
   };
 }
 

@@ -15,7 +15,7 @@ import { storageThreadId } from './chat-history-shape.ts';
 import { assertHistoryAccess, chatHistoryBinding, discardChatRun, mailboxChatOptions, mastra, withChatThreadLock } from '../mastra/index.ts';
 import { invalidToolReply, toolMarkupProcessor } from '../mastra/tool-markup.ts';
 
-const chatInput = z.strictObject({ threadId: z.uuid(), message: z.string().trim().min(1).max(4_000), provider: z.enum(['openrouter', 'gemini']).optional(), accountId: gmailAccountId.nullable().optional(), attachmentIds: z.array(z.uuid()).max(10).optional() });
+const chatInput = z.strictObject({ threadId: z.uuid(), message: z.string().trim().min(1).max(4_000), provider: z.enum(['openrouter', 'gemini']).optional(), accountId: gmailAccountId.nullable().optional(), attachmentIds: z.array(z.uuid()).optional() });
 const agent = mastra.getAgent('mailButler');
 
 const liveRuns = new Map<AbortController, { userId: string; ids: string[] }>();

@@ -6,15 +6,15 @@ const id = z.string().max(160).regex(/^[A-Za-z0-9_-]+$/);
 const text = (n: number) => z.string().trim().min(1).max(n);
 const header = (n: number) => text(n).regex(/^[^\x00-\x1f\x7f]+$/);
 const opaque = z.string().min(1).max(2048);
-const page = { pageSize: z.number().int().min(1).max(10).default(5), pageToken: opaque.optional(), query: text(500).optional() };
+const page = { pageSize: z.number().int().min(1).optional(), pageToken: opaque.optional(), query: text(500).optional() };
 const format = z.enum(['MINIMAL', 'METADATA_ONLY', 'PLAIN_TEXT']).default('PLAIN_TEXT');
 const message = { messageId: id };
 const thread = { threadId: id };
 const draft = { draftId: id.describe('Top-level draft ID from list_drafts or create_draft in this mailbox, never a message ID or thread ID.') };
-const list = z.array(z.email()).min(1).max(10);
+const list = z.array(z.email()).min(1);
 const targets = { to: list, cc: list.optional(), bcc: list.optional() };
-const body = z.string().min(1).max(8000);
-const outboundAttachments = { attachmentIds: z.array(z.uuid()).min(1).max(10).refine(ids => new Set(ids).size === ids.length).optional() };
+const body = z.string().min(1);
+const outboundAttachments = { attachmentIds: z.array(z.uuid()).min(1).refine(ids => new Set(ids).size === ids.length).optional() };
 const label = id.refine(s => /^(?:Label_[A-Za-z0-9_-]+|INBOX|STARRED|UNREAD|IMPORTANT|CATEGORY_[A-Z]+)$/.test(s));
 const labels = z.array(label).min(1).max(10);
 const changes = { addLabelIds: labels.optional(), removeLabelIds: labels.optional() };
@@ -68,8 +68,8 @@ export function parseOperation(name: string, value: unknown) {
 const visibleKeys = new Set('id messageId threadId labelId name displayName threads messages drafts labels filters criteria action addLabelIds removeLabelIds labelIds nextPageToken messageCount sender subject toRecipients ccRecipients bccRecipients snippet plaintextBody date attachments attachmentIds filename fileName mimeType size sizeBytes viewUrl color textColor backgroundColor from to query hasAttachment omittedContent bodyConvertedFromHtml'.split(' '));
 export function bounded(data: unknown, depth = 0): unknown {
   if (depth > 7) return null;
-  if (typeof data === 'string') return data.slice(0, 8_500);
-  if (Array.isArray(data)) return data.slice(0, 15).map(value => bounded(value, depth + 1));
+  if (typeof data === 'string') return data;
+  if (Array.isArray(data)) return data.map(value => bounded(value, depth + 1));
   if (data && typeof data === 'object') return Object.fromEntries(Object.entries(data).filter(([key]) => visibleKeys.has(key)).map(([key, value]) => [key, bounded(value, depth + 1)]));
   return typeof data === 'number' || typeof data === 'boolean' ? data : null;
 }
