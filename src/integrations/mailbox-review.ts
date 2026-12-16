@@ -26,37 +26,14 @@ export async function assertApprovingSession({ userId, sessionId }: Caller, acco
   }
 }
 const lifetime = 5 * 60_000;
-type Review = { id: string; accountId: string; expiresAt: number; name: Operation; args: Record<string, unknown>; basis: Record<string, unknown> };
-type ChatScope = { threadId: string; assertRoute: () => Promise<void>; ready?: boolean };
-const reviews = new Map<string, Caller & { review: Review; payload: string; basisHash: string; chat?: ChatScope }>();
+const reviews = new Map<string, Caller & { accountId: string; expiresAt: number; name: Operation; payload: string; basisHash: string }>();
 type WriteGuard = { assertCurrent: () => Promise<void>; signal: AbortSignal };
 const digest = (value: string) => createHash('sha256').update(value).digest('hex');
-function sweep() { for (const [id, item] of reviews) if (item.review.expiresAt <= Date.now()) reviews.delete(id); }
+function sweep() { for (const [id, item] of reviews) if (item.expiresAt <= Date.now()) reviews.delete(id); }
 const timer = setInterval(sweep, 30_000);
 timer.unref();
 export function clearReviews(userId: string, accountId: string) {
-  for (const [id, item] of reviews) if (item.userId === userId && item.review.accountId === accountId) reviews.delete(id);
-}
-
-export const needsSendReview = (name: string) => ['send_message', 'reply_to_thread', 'forward'].includes(name);
-
-export function chatReview(caller: Caller, threadId: string) {
-  sweep();
-  for (const item of reviews.values()) {
-    if (item.userId !== caller.userId || item.sessionId !== caller.sessionId || item.chat?.threadId !== threadId || !item.chat.ready) continue;
-    const { id, accountId, name, expiresAt, args, basis } = item.review;
-    return { type: 'paused' as const, kind: 'write' as const, id, accountId, name, expiresAt, details: { args, basis } };
-  }
-  return null;
-}
-
-export function publishChatReview(id: string) {
-  const item = reviews.get(id);
-  if (item?.chat) item.chat.ready = true;
-}
-
-export function clearThreadReviews(userId: string, threadId: string) {
-  for (const [id, item] of reviews) if (item.userId === userId && item.chat?.threadId === threadId) reviews.delete(id);
+  for (const [id, item] of reviews) if (item.userId === userId && item.accountId === accountId) reviews.delete(id);
 }
 
 async function reviewBasis(name: Operation, args: Record<string, unknown>, exec: Execute): Promise<Record<string, unknown>> {
@@ -121,51 +98,39 @@ async function approvalBasis(caller: Caller, account: Awaited<ReturnType<typeof 
   return { ...basis, sender, attachments };
 }
 
-export async function propose(caller: Caller, account: Awaited<ReturnType<typeof mailbox>>, name: Operation, args: Record<string, unknown>, chat?: ChatScope & WriteGuard) {
-  const basis = await approvalBasis(caller, account, name, args, chat?.assertCurrent, chat?.signal);
-  await chat?.assertCurrent();
+export async function propose(caller: Caller, account: Awaited<ReturnType<typeof mailbox>>, name: Operation, args: Record<string, unknown>) {
   sweep();
   if (reviews.size >= 500 || [...reviews.values()].filter(item => item.userId === caller.userId).length >= 5) {
     throw new IntegrationError(429, 'gmail_review_limit', 'Resolve existing reviews or wait for them to expire.');
   }
+  const basis = await approvalBasis(caller, account, name, args);
   const id = randomUUID();
   const expiresAt = Date.now() + lifetime;
-  const review = { id, accountId: account.accountId, name, args, basis, expiresAt };
-  reviews.set(id, { ...caller, review, payload: JSON.stringify(args), basisHash: digest(JSON.stringify(basis)),
-    chat: chat && { threadId: chat.threadId, assertRoute: chat.assertRoute } });
-  return review;
+  reviews.set(id, { ...caller, accountId: account.accountId, expiresAt, name, payload: JSON.stringify(args), basisHash: digest(JSON.stringify(basis)) });
+  return { id, accountId: account.accountId, name, args, basis, expiresAt };
 }
 
-export async function decide(caller: Caller, id: string, approve: boolean, threadId?: string, abortSignal?: AbortSignal) {
+export async function decide(caller: Caller, id: string, approve: boolean) {
   sweep();
   const item = reviews.get(id);
-  if (!item || item.userId !== caller.userId || item.sessionId !== caller.sessionId || item.chat?.threadId !== threadId || (item.chat && !item.chat.ready)) {
-    if (threadId) throw new IntegrationError(409, 'chat_review_stale', 'This send review is no longer current. Request a new review.');
+  if (!item || item.userId !== caller.userId || item.sessionId !== caller.sessionId) {
     throw new IntegrationError(409, 'gmail_review_expired', 'This review has expired, was used, or belongs to another session.');
   }
   reviews.delete(id);
   if (!approve) return { state: 'denied' as const };
-  const { accountId, name, expiresAt } = item.review;
-  const signal = AbortSignal.any([AbortSignal.timeout(lifetime), ...(abortSignal ? [abortSignal] : [])]);
-  const assertCurrent = async () => {
-    signal.throwIfAborted();
-    await item.chat?.assertRoute();
-    await assertApprovingSession(caller, accountId);
-    signal.throwIfAborted();
-    if (expiresAt <= Date.now()) throw new IntegrationError(409, 'gmail_review_stale', 'The review expired. Request a new review.');
-  };
-  await assertCurrent();
-  const account = await mailbox(caller.userId, accountId, assertCurrent, signal);
-  const { args } = parseOperation(name, JSON.parse(item.payload));
-  const basis = await approvalBasis(caller, account, name, args, assertCurrent, signal);
-  if (item.basisHash !== digest(JSON.stringify(basis))) {
+  await assertApprovingSession(caller, item.accountId);
+  const account = await mailbox(caller.userId, item.accountId);
+  const { args } = parseOperation(item.name, JSON.parse(item.payload));
+  const basis = await approvalBasis(caller, account, item.name, args);
+  if (item.basisHash !== digest(JSON.stringify(basis)) || item.expiresAt <= Date.now()) {
     throw new IntegrationError(409, 'gmail_review_stale', 'The review is stale. Inspect the current content and request a new review.');
   }
-  return performWrite(caller, account, name, args, basis, { signal, assertCurrent });
+  return performWrite(caller, account, item.name, args, basis, { signal: AbortSignal.timeout(lifetime), async assertCurrent() {
+    if (item.expiresAt <= Date.now()) throw new IntegrationError(409, 'gmail_review_stale', 'The review expired. Request a new review.');
+  } });
 }
 
 export async function executeGrantedWrite(caller: Caller, account: Awaited<ReturnType<typeof mailbox>>, name: Operation, args: Record<string, unknown>, write: WriteGuard) {
-  if (needsSendReview(name)) throw new IntegrationError(409, 'chat_review_pending', 'Sending requires an approved review.');
   await write.assertCurrent();
   await assertApprovingSession(caller, account.accountId);
   const basis = await approvalBasis(caller, account, name, args, write.assertCurrent, write.signal);
