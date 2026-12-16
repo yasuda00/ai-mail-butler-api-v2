@@ -24,7 +24,7 @@ Pagination accepts only `page` (integer decimal string, 0–100000) and `perPage
 
 Thread metadata stores `mailButlerHistoryBinding` with explicit `userId`, `gmailConnectionIds`, and `mailboxScope: { pinned: string | null } | null`. A later turn can set the first verified scope under the send/delete lock without replacing the thread or its messages. History display checks ownership and stored provenance without contacting Gmail or model providers. Live tools use the current verified links, not the stored IDs. Linking or disconnecting does not rewrite the binding or replay a turn. Old `grantRevision` metadata never grants access. Valid model changes preserve the same thread; newly selected models may receive retained history.
 
-`pending` is always `null`. Old `/chat/resume` decisions return `409 chat_review_stale`, including after a model switch; they never dispatch or replay writes. Opaque previous-format conversations require a new chat, not a decision resume.
+`pending` contains the current send review for the owning session and thread, or `null`. Reviews expire after five minutes and do not survive an API restart. An exact `agree` or `cancel` plus `reviewId` goes to `POST /chat`. Old `/chat/resume` decisions return `409 chat_review_stale` and never dispatch. Opaque previous-format conversations require a new chat.
 
 ## Delete a conversation
 

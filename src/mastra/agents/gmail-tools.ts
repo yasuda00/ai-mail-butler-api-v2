@@ -5,6 +5,8 @@ import { z } from 'zod';
 import { supportsOperation } from '../../integrations/composio-gmail.ts';
 import { IntegrationError } from '../../integrations/errors.ts';
 import { bounded, operations, parseOperation } from '../../integrations/mailbox-operations.ts';
+import type { mailbox } from '../../integrations/gmail-connection.ts';
+import type { Operation } from '../../integrations/mailbox-operations.ts';
 import type { Caller } from '../../integrations/mailbox-review.ts';
 
 export type ChatAccess = {
@@ -14,6 +16,7 @@ export type ChatAccess = {
   pinned?: string;
   assertCurrent: () => Promise<void>;
   onAttachment: (accountId: string, file: Record<string, unknown>) => Promise<void>;
+  onSendReview?: (account: Awaited<ReturnType<typeof mailbox>>, name: Operation, args: Record<string, unknown>) => Promise<void>;
   signal: AbortSignal;
 };
 export type MailboxTarget = { accountId: string; email?: string };
@@ -72,7 +75,7 @@ function chatTools(caller: Caller, access: ChatAccess) {
       context.abortSignal?.throwIfAborted();
       await access.assertCurrent();
       const { mailbox, mailboxProfile } = await import('../../integrations/gmail-connection.ts');
-      const { assertApprovingSession, executeGrantedWrite } = await import('../../integrations/mailbox-review.ts');
+      const { assertApprovingSession, executeGrantedWrite, needsSendReview } = await import('../../integrations/mailbox-review.ts');
       // Reuse the turn's display addresses only when the address does not select the mailbox.
       const profiles = !op.write && (!target || access.ids.includes(target)) ? access.profiles : undefined;
       const roster = await Promise.all(access.ids.map(async accountId => ({ accountId,
@@ -97,6 +100,11 @@ function chatTools(caller: Caller, access: ChatAccess) {
           await assertApprovingSession(caller, source.accountId);
         };
         const account = await mailbox(caller.userId, source.accountId, assertCurrent, access.signal);
+        if (needsSendReview(operation)) {
+          if (!access.onSendReview) throw new IntegrationError(409, 'chat_review_pending', 'Sending requires an approved review.');
+          await access.onSendReview(account, operation, args);
+          return { state: 'awaiting_approval', message: 'Nothing was sent. The app shows the exact preview. Wait for the user to agree or cancel; do not call another send tool this turn.' };
+        }
         const result = await executeGrantedWrite(caller, account, operation, args, { assertCurrent, signal: access.signal });
         await access.assertCurrent();
         return { ...result, accountId: source.accountId };

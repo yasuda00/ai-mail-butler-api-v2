@@ -1,6 +1,6 @@
 import type { Request, Response } from 'express';
 import { z } from 'zod';
-import type { Caller } from '../integrations/mailbox-review.ts';
+import { chatReview, clearThreadReviews, type Caller } from '../integrations/mailbox-review.ts';
 import { IntegrationError } from '../integrations/errors.ts';
 
 import { assertChatStorage, mastra, withChatThreadLock } from '../mastra/index.ts';
@@ -23,6 +23,7 @@ export async function deleteChatThread(req: Request, res: Response) {
     // Deletion needs ownership, not a still-valid model route or Gmail grant.
     await memory.deleteThread(threadId);
     if (await memory.getThreadById({ threadId, resourceId: userId })) throw new Error('Conversation deletion could not be verified.');
+    clearThreadReviews(userId, parsed.data);
   });
   res.status(204).end();
 }
@@ -62,5 +63,5 @@ export async function getChatHistory(req: Request, res: Response) {
   }
   res.json({ thread: { ...threadDisplay(current, caller.userId), threadId, canResume: true },
     messages: result.messages.filter(m => m.resourceId === caller.userId && m.threadId === storedId).map(messageDisplay).filter(m => m !== null),
-    pending: null, page: result.page, perPage: result.perPage, total: result.total, hasMore: result.hasMore });
+    pending: chatReview(caller, threadId), page: result.page, perPage: result.perPage, total: result.total, hasMore: result.hasMore });
 }

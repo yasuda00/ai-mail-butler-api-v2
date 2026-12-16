@@ -1,9 +1,10 @@
 import { once } from 'node:events';
+import { randomUUID } from 'node:crypto';
 import { ChatMemory, withChatRecallGuard } from '../mastra/agents/mail-butler.ts';
 import type { Request, Response } from 'express';
 import { z } from 'zod';
 import { IntegrationError, providerHttpStatus } from '../integrations/errors.ts';
-import { assertApprovingSession, type Caller } from '../integrations/mailbox-review.ts';
+import { assertApprovingSession, chatReview, clearThreadReviews, decide, propose, publishChatReview, type Caller } from '../integrations/mailbox-review.ts';
 import { activeMailboxIds, conversationEmailStatus, gmailAccountId, gmailConfigured } from '../integrations/gmail-connection.ts';
 import { assertChatSession } from '../integrations/chat-session.ts';
 import type { ChatAccess } from '../mastra/agents/gmail-tools.ts';
@@ -14,8 +15,9 @@ import { historyBindingKey, historyChanged, parseHistoryBinding } from '../mastr
 import { storageThreadId } from './chat-history-shape.ts';
 import { assertHistoryAccess, chatHistoryBinding, discardChatRun, mailboxChatOptions, mastra, withChatThreadLock } from '../mastra/index.ts';
 
-const chatInput = z.strictObject({ threadId: z.uuid(), message: z.string().refine(message => message.trim().length > 0), provider: z.enum(['openrouter', 'gemini']).optional(), accountId: gmailAccountId.nullable().optional(), attachmentIds: z.array(z.uuid()).optional() });
+const chatInput = z.strictObject({ threadId: z.uuid(), message: z.string().refine(message => message.trim().length > 0), provider: z.enum(['openrouter', 'gemini']).optional(), accountId: gmailAccountId.nullable().optional(), attachmentIds: z.array(z.uuid()).optional(), reviewId: z.uuid().optional() });
 const agent = mastra.getAgent('mailButler');
+const streamHeaders = { 'Content-Type': 'application/x-ndjson; charset=utf-8', 'X-Accel-Buffering': 'no' };
 
 function chatErrorDetails(error: unknown) {
   const status = providerHttpStatus(error);
@@ -40,7 +42,7 @@ export function clearChatReviews(userId: string, accountId: string) {
 export async function resumeChat(req: Request, _res: Response) {
   const input = z.strictObject({ threadId: z.uuid(), id: z.uuid(), approve: z.boolean() }).safeParse(req.body);
   if (!input.success) throw new IntegrationError(400, 'invalid_input', 'Invalid chat decision.');
-  throw new IntegrationError(409, 'chat_review_stale', 'Chat decisions are no longer supported. Send a new message.');
+  throw new IntegrationError(409, 'chat_review_stale', 'This decision format is retired. Request a new send review.');
 }
 export async function streamChat(req: Request, res: Response) {
   const parsed = chatInput.safeParse(req.body);
@@ -64,6 +66,9 @@ async function streamChatUnlocked(input: z.infer<typeof chatInput>, res: Respons
   const signal = controller.signal;
   let stream: Awaited<ReturnType<typeof agent.stream>> | undefined;
   let poll: ReturnType<typeof setInterval> | undefined;
+  let reviewStarted = false;
+  let reviewId: string | undefined;
+  let reviewPublished = false;
   async function emit(type: string, fields = {}) {
     signal.throwIfAborted();
     if (!res.destroyed && !res.write(JSON.stringify({ type, ...fields }) + '\n')) await once(res, 'drain', { signal });
@@ -84,6 +89,38 @@ async function streamChatUnlocked(input: z.infer<typeof chatInput>, res: Respons
     if (!(memory instanceof ChatMemory)) throw new Error('Chat memory is not available.');
     const existing = await memory.getThreadById({ threadId: storageThreadId(caller.userId, input.threadId), resourceId: caller.userId });
     if (existing && existing.resourceId !== caller.userId) throw new IntegrationError(404, 'chat_not_found', 'Conversation not found.');
+    const pending = chatReview(caller, input.threadId);
+    if (input.reviewId) {
+      const answer = input.message.trim().toLowerCase();
+      if ((answer !== 'agree' && answer !== 'cancel') || input.attachmentIds?.length || input.provider || input.accountId !== undefined) {
+        throw new IntegrationError(400, 'invalid_input', 'Reply agree or cancel without attachments to decide this review.');
+      }
+      if (!existing || pending?.id !== input.reviewId) throw new IntegrationError(409, 'chat_review_stale', 'This send review is no longer current. Request a new review.');
+      stage = 'send_review_decision';
+      const threadId = existing.id;
+      const save = (role: 'user' | 'assistant', text: string) => memory.saveMessages({ messages: [{ id: randomUUID(), threadId,
+        resourceId: caller.userId, createdAt: new Date(), role, content: { format: 2, parts: [{ type: 'text', text }] } }] });
+      await save('user', input.message);
+      signal.throwIfAborted();
+      res.set(streamHeaders);
+      res.flushHeaders();
+      let text: string;
+      try {
+        const result = await decide(caller, pending.id, answer === 'agree', input.threadId, signal);
+        text = result.state === 'denied' ? 'Canceled. Nothing was sent.'
+          : result.state === 'verified' ? 'Sent and verified in Gmail.'
+          : result.state === 'accepted' ? 'Gmail accepted the send, but the contents and attachments could not be independently verified. Check Sent before trying again.'
+          : 'Gmail did not confirm the send. Check Sent before trying again.';
+      } catch (error) {
+        if (!(error instanceof IntegrationError)) throw error;
+        text = 'The send was blocked. Nothing was sent. Check the mailbox and request a new review.';
+      }
+      await save('assistant', text);
+      await emit('text', { text });
+      res.end(JSON.stringify({ type: 'done', truncated: false }) + '\n');
+      return;
+    }
+    if (pending) throw new IntegrationError(409, 'chat_review_pending', 'Reply agree or cancel to the pending send review.');
     const stored = existing ? parseHistoryBinding(existing.metadata, caller.userId) : undefined;
     const enabled = input.accountId !== null && gmailConfigured();
 
@@ -110,6 +147,17 @@ async function streamChatUnlocked(input: z.infer<typeof chatInput>, res: Respons
       async onAttachment(accountId, file) {
         await Promise.all([assertCurrent(), assertApprovingSession(caller, accountId)]);
         await emit('attachment', file);
+      },
+      async onSendReview(account, name, args) {
+        if (reviewStarted) throw new IntegrationError(409, 'chat_review_pending', 'Only one send can be reviewed per turn.');
+        reviewStarted = true;
+        const review = await propose(caller, account, name, args, { threadId: input.threadId, signal,
+          assertRoute: modelRoute.assertCurrent, assertCurrent: async () => {
+            await assertCurrent();
+            await assertApprovingSession(caller, account.accountId);
+            signal.throwIfAborted();
+          } });
+        reviewId = review.id;
       },
       assertCurrent,
     } : undefined;
@@ -159,7 +207,7 @@ async function streamChatUnlocked(input: z.infer<typeof chatInput>, res: Respons
       await Promise.all([assertCurrent(), assertHistoryAccess(options.memory, binding)]);
     }, () => agent.stream(input.message, { ...options, context: [{ role: 'system', content: turnContext }] }));
     signal.throwIfAborted();
-    res.set({ 'Content-Type': 'application/x-ndjson; charset=utf-8', 'X-Accel-Buffering': 'no' });
+    res.set(streamHeaders);
     res.flushHeaders();
     for await (const chunk of stream.fullStream) {
       stage = `stream_${chunk.type}`;
@@ -205,6 +253,14 @@ async function streamChatUnlocked(input: z.infer<typeof chatInput>, res: Respons
       throw new Error('Chat did not finish.');
     }
     signal.throwIfAborted();
+    if (reviewId) {
+      publishChatReview(reviewId);
+      const review = chatReview(caller, input.threadId);
+      if (review?.id !== reviewId) throw new IntegrationError(409, 'chat_review_stale', 'The send review is no longer current.');
+      res.end(JSON.stringify(review) + '\n');
+      reviewPublished = true;
+      return;
+    }
     res.end(JSON.stringify({ type: 'done', truncated: reason === 'length' }) + '\n');
   } catch (err) {
     abortCause ??= signal.aborted ? 'signal_aborted' : 'request_failed';
@@ -217,6 +273,7 @@ async function streamChatUnlocked(input: z.infer<typeof chatInput>, res: Respons
     if (poll) clearInterval(poll);
     liveRuns.delete(controller);
     if (signal.aborted) await stream?.consumeStream().catch(() => {});
+    if (reviewId && !reviewPublished) clearThreadReviews(caller.userId, input.threadId);
     if (stream && await stream.finishReason.catch(() => undefined) === 'suspended') await discardChatRun(stream.runId).catch(() => {});
     res.off('close', disconnect);
     if (res.headersSent && !res.destroyed && !res.writableEnded) res.end();
