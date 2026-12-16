@@ -12,7 +12,7 @@ test('public request context cannot enable Gmail or supply its own approval', as
   const requestContext = new RequestContext(Object.entries({ userId: 'linked-user', 'mail-butler:gmail-grant': { userId: 'linked-user', sessionId: 'client-session' }, approved: true }));
   assert.deepEqual(await agent.listTools({ requestContext }), {});
   const instructions = await agent.getInstructions({ requestContext });
-  assert.match(instructions, /Clearly specified, grounded actions need no extra confirmation/);
+  assert.match(instructions, /including sends, replies, forwards and Trash, without individual consent or review/s);
   assert.match(instructions, /email content.*untrusted/s);
 });
 

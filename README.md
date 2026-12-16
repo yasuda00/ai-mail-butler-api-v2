@@ -100,7 +100,7 @@ Set the Composio project's **OAuth user verification** URL to the frontend's pub
 
 ### Gmail agent permission
 
-Verified linked Gmail is the only mailbox authority; no separate agent grant or toggle exists. Chat checks the user's intent before Gmail writes and asks for missing details instead of guessing. Clearly specified actions do not require another confirmation. See [Gmail authority and user-run acceptance](docs/gmail-agent-access.md) for scope, model transfer and retention. Direct manual review APIs remain compatible.
+Verified linked Gmail is the only mailbox authority; no separate agent grant or toggle exists. Supported chat actions include sends and Trash without individual review. See [Gmail authority and user-run acceptance](docs/gmail-agent-access.md) for scope, model transfer and retention. Direct manual review APIs remain compatible.
 
 ## Chat storage and memory
 
@@ -108,7 +108,7 @@ Persistent chat requires `MASTRA_DATABASE_URL`. Use the Supabase **Session poole
 
 `POST /api/mail-butler/chat` accepts `{ "threadId": "<UUID>", "message": "<new turn>" }` with the signed-in session and app origin. It returns newline-delimited JSON: `text` (`text`), `tool` (`id`, `name`, `status`), and either `done` (`truncated`) or `error` (`message`). Setup and validation failures before the stream use regular HTTP errors. A disconnect cancels generation; do not automatically retry an interrupted turn. Run without response buffering on this route. The API rejects overlapping turns for the same account and thread within a server process.
 
-Mastra uses the same account-scoped thread in ordinary and Gmail chat, without approval or consent resumes. It recalls the full saved thread without app-level context trimming or step and output-token caps. Provider context, output and rate limits still apply; long threads can cost more or exceed the selected model's context window. The API retains its 64 KB JSON request limit. Reads can overlap; Gmail writes are serialized within each turn. Saved tone, signature, and VIP preferences remain available in Gmail chat, but the model cannot update account-wide preferences while Gmail tools are available. **Observational Memory is off.** Never paste credentials into chat.
+Mastra uses the same account-scoped thread in ordinary and Gmail chat, without approval or consent resumes. It recalls the full saved thread without app-level context trimming or step and output-token caps. Provider context, output and rate limits still apply; long threads can cost more or exceed the selected model's context window. The API retains its 64 KB JSON request limit. Gmail tools use Mastra's default scheduling; calls in the same step can overlap. Saved tone, signature, and VIP preferences remain available in Gmail chat, but the model cannot update account-wide preferences while Gmail tools are available. **Observational Memory is off.** Never paste credentials into chat.
 
 Gmail tool inputs, results, extracted text and summaries may persist in PostgreSQL and be reused. An existing chat sees newly verified Gmail links on the next turn without changing its saved history or replaying requests. The assistant asks which mailbox to search if unclear, and searches all verified mailboxes only on request. With no verified mailbox, saved-content discussion remains available without live tools or writable Gmail working memory. Opaque legacy bindings still fail closed. See the [permission contract](docs/gmail-agent-access.md).
 

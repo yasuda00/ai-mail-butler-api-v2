@@ -7,7 +7,7 @@ import { IntegrationError } from '../integrations/errors.ts';
 import type { chatRoute } from '../integrations/openrouter.ts';
 import { geminiBaseUrl, type geminiRoute } from '../integrations/gemini.ts';
 import type { Caller } from '../integrations/mailbox-review.ts';
-import { gmailWriteVerifier, mailButler, setRouteKey, withChatRecallGuard, type OpenRouterRequestContext } from './agents/mail-butler.ts';
+import { mailButler, setRouteKey, withChatRecallGuard, type OpenRouterRequestContext } from './agents/mail-butler.ts';
 import { grantGmailTools, type ChatAccess } from './agents/gmail-tools.ts';
 import { publicThreadKey, storageThreadId } from '../routes/chat-history-shape.ts';
 import { assertBindingAuthorized, historyBindingKey, historyChanged, parseHistoryBinding, type ChatHistoryBinding } from './chat-binding.ts';
@@ -29,18 +29,6 @@ export const mastra = new Mastra({
 
 });
 
-// The verifier has no access to chat storage or Gmail tools.
-const verifierMastra = new Mastra({ agents: { gmailWriteVerifier }, logger: false });
-export const writeVerifier = verifierMastra.getAgent('gmailWriteVerifier');
-
-export function modelRequestContext(userId: string, modelId: string, key?: string) {
-  const requestContext = new RequestContext<OpenRouterRequestContext>();
-  requestContext.set('userId', userId);
-  requestContext.set('modelId', modelId);
-  if (key !== undefined) setRouteKey(requestContext, key);
-  return requestContext;
-}
-
 // Server only: pass a verified caller and server-resolved model credentials.
 function chatOptions(
   { userId }: Caller,
@@ -49,8 +37,12 @@ function chatOptions(
   assertChatStorage();
   if (!userId.trim() || !threadId.trim()) throw new Error('Chat requires a user and thread ID.');
   const storedId = storageThreadId(userId, threadId);
+  const requestContext = new RequestContext<OpenRouterRequestContext>();
+  requestContext.set('userId', userId);
+  requestContext.set('modelId', modelId);
+  if (openRouterApiKey !== undefined) setRouteKey(requestContext, openRouterApiKey);
   return {
-    requestContext: modelRequestContext(userId, modelId, openRouterApiKey),
+    requestContext,
     memory: { thread: storedId, resource: userId },
   };
 }
