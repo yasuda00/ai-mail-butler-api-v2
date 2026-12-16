@@ -85,6 +85,17 @@ Redeploy the backend after changing environment variables. Sign in through the f
 
 Uploads and direct-action reviews remain process-local and are lost on restarts or Render sleep. Use a single backend instance; horizontal scaling requires shared staging/review storage. Render Free memory may be insufficient for concurrent PDF/OCR parsing; production Gmail enablement does not establish attachment capacity.
 
+Render Free instances sleep after 15 minutes without traffic. Point an external monitor at `GET /healthz` — it is public, unauthenticated, touches no database and no provider, so it is safe to hit every few minutes. UptimeRobot's free plan allows a 5-minute interval, which is enough to keep the instance warm.
+
+```sh
+curl https://api.uptimerobot.com/v3/monitors \
+  -H "Authorization: Bearer $UPTIMEROBOT_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"friendlyName":"mail-butler-api","type":"HTTP","url":"https://<render-service>.onrender.com/healthz","interval":300}'
+```
+
+`interval` is in seconds with a 30-second minimum; the free plan enforces 5 minutes. The monitor only keeps the process from idling out — it does not survive deploys, crashes, or Render-side limits, and a cold start can exceed the monitor timeout and log a false downtime.
+
 Set the Composio project's **OAuth user verification** URL to the frontend's public HTTPS callback (`<public app origin>/gmail/callback` for the Vue app), not the API endpoint. Keep the same signed-in browser session for the round trip.
 
 ### Gmail agent permission
