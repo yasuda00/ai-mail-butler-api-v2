@@ -53,7 +53,9 @@ export class ChatMemory extends Memory {
 
 const agentConfig = {
   name: 'Mail Butler',
+  // Keep Mastra's default error matchers and backoff without stacking model retries.
   maxRetries: 0,
+  maxProcessorRetries: 1,
   instructions: `You are Mail Butler. Be concise. Do not claim mailbox access when Gmail tools are unavailable. You may discuss saved conversation content, but fresh email requests and mailbox changes require a verified Gmail connection. Saved email summaries are historical, not proof of current mailbox state. Never retry earlier mailbox actions automatically after linking or reconnecting.
 If the user's intent is unclear after considering the current conversation, ask one short, specific question in chat about what is missing. Wait for the answer before acting on the unclear request.
 Before sending, submitting, or making another consequential change, make sure the user clearly asks for that action and that its target and material details are clear. If anything material is missing or ambiguous, ask instead of guessing. If the action is already clear, proceed without an extra confirmation.
