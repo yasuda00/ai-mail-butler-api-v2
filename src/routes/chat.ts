@@ -2,7 +2,7 @@ import { once } from 'node:events';
 import { ChatMemory, withChatRecallGuard } from '../mastra/agents/mail-butler.ts';
 import type { Request, Response } from 'express';
 import { z } from 'zod';
-import { IntegrationError } from '../integrations/errors.ts';
+import { IntegrationError, providerHttpStatus } from '../integrations/errors.ts';
 import { assertApprovingSession, type Caller } from '../integrations/mailbox-review.ts';
 import { activeMailboxIds, conversationEmailStatus, gmailAccountId, gmailConfigured } from '../integrations/gmail-connection.ts';
 import { assertChatSession } from '../integrations/chat-session.ts';
@@ -16,6 +16,22 @@ import { assertHistoryAccess, chatHistoryBinding, discardChatRun, mailboxChatOpt
 
 const chatInput = z.strictObject({ threadId: z.uuid(), message: z.string().refine(message => message.trim().length > 0), provider: z.enum(['openrouter', 'gemini']).optional(), accountId: gmailAccountId.nullable().optional(), attachmentIds: z.array(z.uuid()).optional() });
 const agent = mastra.getAgent('mailButler');
+
+function chatErrorDetails(error: unknown) {
+  const status = providerHttpStatus(error);
+  const names = ['AbortError', 'TimeoutError', 'AI_APICallError', 'TypeError', 'SyntaxError'];
+  const transportCodes = ['ETIMEDOUT', 'ECONNRESET', 'ECONNREFUSED', 'EAI_AGAIN', 'ENOTFOUND',
+    'UND_ERR_CONNECT_TIMEOUT', 'UND_ERR_HEADERS_TIMEOUT', 'UND_ERR_BODY_TIMEOUT', 'UND_ERR_SOCKET'];
+  let errorType = status ? 'http_error' : 'unknown';
+  // Inspect known fields only; provider errors can contain credentials and request bodies.
+  for (let depth = 0; depth < 4 && error && typeof error === 'object'; depth++) {
+    const { name, code, cause } = error as Record<string, unknown>;
+    if (typeof name === 'string' && names.includes(name)) errorType = name;
+    if (typeof code === 'string' && transportCodes.includes(code)) return { errorType, status, transportCode: code };
+    error = cause;
+  }
+  return { errorType, status };
+}
 
 const liveRuns = new Map<AbortController, { userId: string; ids: string[] }>();
 export function clearChatReviews(userId: string, accountId: string) {
@@ -130,7 +146,7 @@ async function streamChatUnlocked(input: z.infer<typeof chatInput>, res: Respons
       void assertCurrent().catch(error => {
         abortCause ??= 'authorization_check_failed';
         console.error('[chat.authorization_check_failed]', JSON.stringify({ elapsedMs: Date.now() - startedAt,
-          error: error instanceof Error ? error.stack ?? error.message : String(error) }));
+          ...chatErrorDetails(error) }));
         abort('authorization_check_failed');
       }).finally(() => { checking = false; });
     }, 250);
@@ -170,7 +186,8 @@ async function streamChatUnlocked(input: z.infer<typeof chatInput>, res: Respons
           break;
         case 'error':
           abortCause ??= 'mastra_stream_error';
-          console.error('[chat.stream_error]', JSON.stringify({ elapsedMs: Date.now() - startedAt, provider: input.provider ?? 'openrouter' }));
+          console.error('[chat.stream_error]', JSON.stringify({ stage, elapsedMs: Date.now() - startedAt,
+            provider: input.provider ?? 'openrouter', ...chatErrorDetails(chunk.payload.error) }));
           abort('mastra_stream_error');
           break;
         case 'tripwire':
@@ -192,7 +209,7 @@ async function streamChatUnlocked(input: z.infer<typeof chatInput>, res: Respons
   } catch (err) {
     abortCause ??= signal.aborted ? 'signal_aborted' : 'request_failed';
     console.error('[chat.failed]', JSON.stringify({ cause: abortCause, stage, elapsedMs: Date.now() - startedAt,
-      error: err instanceof Error ? err.stack ?? err.message : String(err) }));
+      provider: input.provider ?? 'openrouter', ...chatErrorDetails(err) }));
     abort('request_failed');
     if (!res.headersSent && !res.destroyed) throw err;
     fail(err instanceof IntegrationError && err.code === 'gmail_conversation_mismatch' ? err.code : undefined);
