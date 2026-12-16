@@ -4,6 +4,8 @@ import { mailbox, mailboxProfile } from './gmail-connection.ts';
 import { attachmentManifests } from './attachments.ts';
 import { bounded, parseOperation, verifyWrite } from './mailbox-operations.ts';
 import type { Execute, Operation } from './mailbox-operations.ts';
+import type { WriteDecision } from '../mastra/agents/gmail-write-intent.ts';
+import { unconfirmedWriteNotice } from '../mastra/agents/gmail-write-intent.ts';
 import { prisma } from '../models/prisma.ts';
 
 export type Caller = { userId: string; sessionId: string };
@@ -130,21 +132,63 @@ export async function decide(caller: Caller, id: string, approve: boolean) {
   } });
 }
 
-export async function executeGrantedWrite(caller: Caller, account: Awaited<ReturnType<typeof mailbox>>, name: Operation, args: Record<string, unknown>, write: WriteGuard) {
+export async function executeGrantedWrite(caller: Caller, account: Awaited<ReturnType<typeof mailbox>>, name: Operation, args: Record<string, unknown>, write: WriteGuard & {
+  checkIntent: (basis: Record<string, unknown>) => Promise<WriteDecision>;
+  beforeDispatch: () => Promise<void>;
+  afterDispatch: (fileIds: string[]) => Promise<void>;
+}) {
   await write.assertCurrent();
   await assertApprovingSession(caller, account.accountId);
-  const basis = await approvalBasis(caller, account, name, args, write.assertCurrent, write.signal);
+  const { attachmentIds: _ids, ...payload } = args;
+  const basis = await approvalBasis(caller, account, name, payload, write.assertCurrent, write.signal);
+  if (typeof args.messageId === 'string' && name !== 'forward') {
+    const message = await account.execute('get_message', { messageId: args.messageId, messageFormat: 'METADATA_ONLY' });
+    if (message.id !== args.messageId) throw new IntegrationError(409, 'gmail_review_stale', 'Could not verify the exact target message.');
+    basis.target = bounded(message);
+  }
+  const decision = await write.checkIntent(basis);
+  if ('state' in decision) return decision;
+  const dispatchArgs = parseOperation(name, decision.attachmentIds.length
+    ? { ...payload, attachmentIds: decision.attachmentIds } : payload).args;
   await write.assertCurrent();
-  return performWrite(caller, account, name, args, basis, write);
+  let recorded = false;
+  const result = await performWrite(caller, account, name, dispatchArgs, basis, write, async () => {
+    // Recheck mutable targets after verification and any upload, before the write.
+    if (typeof args.threadId === 'string' || name === 'update_draft' || name === 'forward') {
+      const current = await reviewBasis(name, dispatchArgs, account.execute);
+      const { sender: _sender, attachments: _attachments, ...original } = basis;
+      if (digest(JSON.stringify(current)) !== digest(JSON.stringify(original))) {
+        throw new IntegrationError(409, 'gmail_review_stale', 'The Gmail target changed before dispatch.');
+      }
+    }
+    await write.beforeDispatch();
+    recorded = true;
+  }).catch(async error => {
+    // performWrite throws only before dispatch or when the provider explicitly requires approval.
+    if (recorded) await write.afterDispatch([]);
+    throw error;
+  });
+  if (write.signal.aborted) return { state: 'uncertain' as const, name, message: unconfirmedWriteNotice };
+  if (result.state !== 'uncertain') {
+    try { await write.afterDispatch(decision.attachmentIds); }
+    catch { return { state: 'uncertain' as const, name, message: unconfirmedWriteNotice }; }
+  }
+  return result.state === 'uncertain' ? { ...result, message: unconfirmedWriteNotice } : result;
 }
 
-async function performWrite(caller: Caller, account: Awaited<ReturnType<typeof mailbox>>, name: Operation, args: Record<string, unknown>, basis: Record<string, unknown>, write: WriteGuard) {
+async function performWrite(caller: Caller, account: Awaited<ReturnType<typeof mailbox>>, name: Operation, args: Record<string, unknown>, basis: Record<string, unknown>, write: WriteGuard, beforeDispatch?: () => Promise<void>) {
   let dispatched = false;
   try {
     const result = await account.execute(name, args, async () => {
       await write.assertCurrent();
       await assertApprovingSession(caller, account.accountId);
       write.signal.throwIfAborted();
+      if (beforeDispatch) {
+        await beforeDispatch();
+        await write.assertCurrent();
+        write.signal.throwIfAborted();
+        if (Array.isArray(args.attachmentIds)) attachmentManifests(caller.userId, args.attachmentIds as string[]);
+      }
       dispatched = true;
     });
     const accepted = ['send_message', 'reply_to_thread', 'forward', 'create_draft', 'update_draft'].includes(name) && typeof result.id === 'string' && /^[A-Za-z0-9_-]{1,160}$/.test(result.id);
@@ -159,5 +203,5 @@ async function performWrite(caller: Caller, account: Awaited<ReturnType<typeof m
     if (!dispatched || (err instanceof IntegrationError && err.code === 'gmail_provider_approval_required')) throw err;
   }
   // No retry or success claim on an ambiguous response; the user must reconcile in Gmail.
-  return { state: 'uncertain' as const, name: name, message: 'Gmail did not confirm the change. Check the exact target in Gmail (including Sent or Drafts) before attempting again.' };
+  return { state: 'uncertain' as const, name, message: 'Gmail did not confirm the change. Check the exact target in Gmail (including Sent or Drafts) before attempting again.' };
 }
