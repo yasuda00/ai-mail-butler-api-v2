@@ -151,17 +151,19 @@ async function streamChatUnlocked(input: z.infer<typeof chatInput>, res: Respons
       switch (chunk.type) {
         case 'text-delta': await emit('text', { text: chunk.payload.text }); break;
         case 'reasoning-delta': await emit('reasoning', { text: chunk.payload.text }); break;
-        case 'tool-call':
-        case 'tool-result':
-        case 'tool-error': {
-          const result = chunk.type === 'tool-result' ? chunk.payload.result : undefined;
+        case 'tool-call-input-streaming-start':
+        case 'tool-call': await emit('tool', { id: chunk.payload.toolCallId, name: chunk.payload.toolName, status: 'running' }); break;
+        case 'tool-call-delta': await emit('tool-args', { id: chunk.payload.toolCallId, argsTextDelta: chunk.payload.argsTextDelta }); break;
+        case 'tool-result': {
+          const result = chunk.payload.result;
           const analysisFailed = chunk.payload.toolName === 'analyze_attachment' && result && typeof result === 'object' &&
             'results' in result && Array.isArray(result.results) && result.results.some(
               (item: { state?: string } | null) => item?.state === 'failed' || item?.state === 'unavailable');
           await emit('tool', { id: chunk.payload.toolCallId, name: chunk.payload.toolName,
-            status: chunk.type === 'tool-call' ? 'running' : chunk.type === 'tool-error' || chunk.payload.isError || analysisFailed ? 'failed' : 'completed' });
+            status: chunk.payload.isError || analysisFailed ? 'failed' : 'completed' });
           break;
         }
+        case 'tool-error': await emit('tool', { id: chunk.payload.toolCallId, name: chunk.payload.toolName, status: 'failed' }); break;
         case 'tool-call-approval':
         case 'tool-call-suspended':
           abort('mastra_suspended');
