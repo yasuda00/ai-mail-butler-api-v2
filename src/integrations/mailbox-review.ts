@@ -80,8 +80,8 @@ async function reviewBasis(name: Operation, args: Record<string, unknown>, exec:
     const m = await exec('get_message', { messageId: latest.m.id, messageFormat: 'FULL_CONTENT' });
     if (m.id !== latest.m.id || m.threadId !== args.threadId || m.omittedContent || !Array.isArray(m.attachments) ||
         typeof m.plaintextBody !== 'string' ||
-        typeof m.sender !== 'string' || !m.sender || m.sender.length > 1000 || typeof m.subject !== 'string' || !m.subject || m.subject.length > 300 ||
-        typeof m.rfcMessageId !== 'string' || !/^<[^<>\s]+>$/.test(m.rfcMessageId) || m.rfcMessageId.length > 998) throw unreviewable();
+        typeof m.sender !== 'string' || !m.sender || typeof m.subject !== 'string' || !m.subject ||
+        typeof m.rfcMessageId !== 'string' || !/^<[^<>\s]+>$/.test(m.rfcMessageId)) throw unreviewable();
     return { ...targets, sourceContentHash: m.sourceContentHash, subject: /^re:/i.test(m.subject) ? m.subject : `Re: ${m.subject}`,
       quotedMessage: { id: m.id, rfcMessageId: m.rfcMessageId, sender: m.sender, date: new Date(timestamp).toISOString(), body: m.plaintextBody, attachments: m.attachments, bodyConvertedFromHtml: m.bodyConvertedFromHtml },
       note: 'Composio quotes the latest delivered message and formats the quote itself. Source attachments are not added to this reply. Only explicitly staged attachments shown in this review are added.' };

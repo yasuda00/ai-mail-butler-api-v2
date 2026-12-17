@@ -2,11 +2,11 @@ import { z } from 'zod';
 import { IntegrationError } from './errors.ts';
 
 // App-facing operations; the connector translates them to Composio's contract.
-const id = z.string().max(160).regex(/^[A-Za-z0-9_-]+$/);
-const text = (n: number) => z.string().trim().min(1).max(n);
-const header = (n: number) => text(n).regex(/^[^\x00-\x1f\x7f]+$/);
-const opaque = z.string().min(1).max(2048);
-const page = { pageSize: z.number().int().min(1).optional(), pageToken: opaque.optional(), query: text(500).optional() };
+const id = z.string().regex(/^[A-Za-z0-9_-]+$/);
+const text = z.string().trim().min(1);
+const header = text.regex(/^[^\x00-\x1f\x7f]+$/);
+const opaque = z.string().min(1);
+const page = { pageSize: z.number().int().min(1).optional(), pageToken: opaque.optional(), query: text.optional() };
 const format = z.enum(['MINIMAL', 'METADATA_ONLY', 'PLAIN_TEXT']).default('PLAIN_TEXT');
 const message = { messageId: id };
 const thread = { threadId: id };
@@ -16,7 +16,7 @@ const targets = { to: list, cc: list.optional(), bcc: list.optional() };
 const body = z.string().min(1);
 const outboundAttachments = { attachmentIds: z.array(z.uuid()).min(1).refine(ids => new Set(ids).size === ids.length).optional() };
 const label = id.refine(s => /^(?:Label_[A-Za-z0-9_-]+|INBOX|STARRED|UNREAD|IMPORTANT|CATEGORY_[A-Z]+)$/.test(s));
-const labels = z.array(label).min(1).max(10);
+const labels = z.array(label).min(1);
 const changes = { addLabelIds: labels.optional(), removeLabelIds: labels.optional() };
 const changeValid = (v: { addLabelIds?: string[]; removeLabelIds?: string[] }) => Boolean((v.addLabelIds || v.removeLabelIds) && !v.addLabelIds?.some(x => v.removeLabelIds?.includes(x)));
 const color = z.strictObject({ textColor: z.string().regex(/^#[0-9a-fA-F]{6}$/), backgroundColor: z.string().regex(/^#[0-9a-fA-F]{6}$/) });
@@ -33,14 +33,14 @@ export const operations = {
   get_draft: read('Read a draft by its top-level draft ID to identify or inspect it before editing.', z.strictObject({ ...draft, messageFormat: format })),
   list_labels: read('List labels and identifiers.', z.strictObject({})),
   list_filters: read('List filters.', z.strictObject({})),
-  create_draft: write('Create a draft with text and optional staged attachments; does not send. Composio may format the text as HTML. Ask for recipients or content the user has not specified; never guess an address.', z.strictObject({ to: list.optional(), cc: list.optional(), bcc: list.optional(), subject: header(300), body, ...outboundAttachments, includeSignature: z.literal(false).default(false) })),
-  update_draft: write('Edit one identified draft without sending. If its draft ID is unknown, use list_drafts first. Omitted subject, recipients, and attachments are preserved; attachmentIds replaces attachments. Ask which draft when several could match, and ask what it should say when the user has not dictated the new content.', z.strictObject({ ...draft, to: list.optional(), cc: list.optional(), bcc: list.optional(), subject: header(300).optional(), body, ...outboundAttachments })),
-  send_message: write('Send a new text message with optional user-staged attachments. Ask for the recipient or message text when the user has not dictated them; never guess an address or compose the content yourself.', z.strictObject({ ...targets, subject: header(300), body, ...outboundAttachments, includeSignature: z.literal(false).default(false) })),
-  reply_to_thread: write('Reply to explicit recipients; Composio quotes the latest delivered message, including HTML sources. Only explicitly staged attachments are added, not source attachments. Ask which thread when the user\'s reference is ambiguous, and ask what to say when the user has not dictated the reply text.', z.strictObject({ threadId: id.regex(/^[a-fA-F0-9]{15,16}$/), ...targets, body, ...outboundAttachments })),
+  create_draft: write('Create a draft with text and optional staged attachments; does not send. Composio may format the text as HTML. Ask for recipients or content the user has not specified; never guess an address.', z.strictObject({ to: list.optional(), cc: list.optional(), bcc: list.optional(), subject: header, body, ...outboundAttachments, includeSignature: z.literal(false).default(false) })),
+  update_draft: write('Edit one identified draft without sending. If its draft ID is unknown, use list_drafts first. Omitted subject, recipients, and attachments are preserved; attachmentIds replaces attachments. Ask which draft when several could match, and ask what it should say when the user has not dictated the new content.', z.strictObject({ ...draft, to: list.optional(), cc: list.optional(), bcc: list.optional(), subject: header.optional(), body, ...outboundAttachments })),
+  send_message: write('Send a new text message with optional user-staged attachments. Ask for the recipient or message text when the user has not dictated them; never guess an address or compose the content yourself.', z.strictObject({ ...targets, subject: header, body, ...outboundAttachments, includeSignature: z.literal(false).default(false) })),
+  reply_to_thread: write('Reply to explicit recipients; Composio quotes the latest delivered message, including HTML sources. Only explicitly staged attachments are added, not source attachments. Ask which thread when the user\'s reference is ambiguous, and ask what to say when the user has not dictated the reply text.', z.strictObject({ threadId: id.regex(/^[a-fA-F0-9]+$/), ...targets, body, ...outboundAttachments })),
 
   forward: write('Forward a specific message and its original content to explicit recipients. Ask which message when the user\'s reference is ambiguous, and ask for the recipients when they are not specified.', z.strictObject({ ...message, ...targets, forwardText: body.optional(), includeSignature: z.literal(false).default(false) })),
-  create_label: write('Create a top-level label.', z.strictObject({ displayName: header(150).refine(name => !name.includes('/')), color: color.optional(), autoCreateParentLabels: z.literal(false).default(false) })),
-  update_label: write('Rename or recolor a user label.', z.strictObject({ labelId: id.regex(/^Label_/), displayName: header(150).optional(), color: color.optional() }).refine(v => !!(v.displayName || v.color))),
+  create_label: write('Create a top-level label.', z.strictObject({ displayName: header.refine(name => !name.includes('/')), color: color.optional(), autoCreateParentLabels: z.literal(false).default(false) })),
+  update_label: write('Rename or recolor a user label.', z.strictObject({ labelId: id.regex(/^Label_/), displayName: header.optional(), color: color.optional() }).refine(v => !!(v.displayName || v.color))),
   update_message_labels: write('Organize one message, including archive (remove INBOX), unread, or star. Ask which message when the reference is ambiguous.', z.strictObject({ ...message, ...changes }).refine(changeValid)),
   label_thread: write('Add labels to a thread; ask which thread when the reference is ambiguous.', z.strictObject({ ...thread, labelIds: labels })),
   unlabel_thread: write('Remove labels from a thread; ask which thread when the reference is ambiguous.', z.strictObject({ ...thread, labelIds: labels })),
@@ -52,7 +52,7 @@ export const operations = {
   unmark_message_spam: write('Remove one message from Spam and move it to the inbox; ask which message when the reference is ambiguous.', z.strictObject(message)),
   mark_thread_spam: write('Move an entire thread from the inbox to Spam; ask which thread when the reference is ambiguous.', z.strictObject(thread)),
   unmark_thread_spam: write('Remove one thread from Spam and move it to the inbox; ask which thread when the reference is ambiguous.', z.strictObject(thread)),
-  create_filter: write('Create a future-mail organization rule; no forwarding.', z.strictObject({ criteria: z.strictObject({ from: header(300).optional(), to: header(300).optional(), subject: header(300).optional(), query: text(500).optional(), hasAttachment: z.literal(true).optional() }).refine(v => Object.keys(v).length > 0), action: z.strictObject(changes).refine(changeValid) })),
+  create_filter: write('Create a future-mail organization rule; no forwarding.', z.strictObject({ criteria: z.strictObject({ from: header.optional(), to: header.optional(), subject: header.optional(), query: text.optional(), hasAttachment: z.literal(true).optional() }).refine(v => Object.keys(v).length > 0), action: z.strictObject(changes).refine(changeValid) })),
 } satisfies Record<string, { description: string; schema: z.ZodType<Record<string, unknown>>; write: boolean }>;
 
 export type Operation = keyof typeof operations;

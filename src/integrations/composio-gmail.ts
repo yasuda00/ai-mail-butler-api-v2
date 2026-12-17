@@ -4,7 +4,10 @@ import { IntegrationError } from './errors.ts';
 import type { Operation } from './mailbox-operations.ts';
 
 const unavailable = () => new IntegrationError(400, 'gmail_action_unsupported', 'This operation is not supported by the configured Gmail connector.');
-const page = (a: Record<string, unknown>) => ({ max_results: a.pageSize, page_token: a.pageToken });
+const page = (a: Record<string, unknown>) => ({
+  ...(a.pageSize === undefined ? {} : { max_results: a.pageSize }),
+  ...(a.pageToken === undefined ? {} : { page_token: a.pageToken }),
+});
 const format = (a: Record<string, unknown>) => a.messageFormat === 'MINIMAL' ? 'minimal' : a.messageFormat === 'METADATA_ONLY' ? 'metadata' : 'full';
 const recipients = (a: Record<string, unknown>) => {
   const to = a.to as string[] | undefined;
@@ -23,12 +26,12 @@ const thread = (a: Record<string, unknown>) => ({ thread_id: a.threadId });
 const empty = () => ({});
 const getAttachment = ['GET_ATTACHMENT', (a: Record<string, unknown>) => ({ ...message(a), attachment_id: a.attachmentId, file_name: a.fileName })] satisfies [string, (args: Record<string, unknown>) => Record<string, unknown>];
 const adapters = {
-  search_threads: ['LIST_THREADS', a => ({ ...page(a), query: a.query, verbose: false })],
+  search_threads: ['LIST_THREADS', a => ({ ...page(a), query: a.query })],
   get_message: ['FETCH_MESSAGE_BY_MESSAGE_ID', a => ({ ...message(a), format: format(a) })],
   get_thread: ['FETCH_MESSAGE_BY_THREAD_ID', a => ({ ...thread(a), page_token: a.pageToken })],
   download_attachment: getAttachment,
   analyze_attachment: getAttachment,
-  list_drafts: ['LIST_DRAFTS', a => ({ ...page(a), verbose: false })],
+  list_drafts: ['LIST_DRAFTS', page],
   get_draft: ['GET_DRAFT', a => ({ draft_id: a.draftId, format: format(a) })],
   list_labels: ['LIST_LABELS', empty],
   list_filters: ['LIST_FILTERS', empty],
